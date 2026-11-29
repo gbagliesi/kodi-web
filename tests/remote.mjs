@@ -632,6 +632,20 @@ async function groupTests() {
     await ph2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => ph2.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens') || '[]').length === 1), 8000, 'B gone from phone2');
     console.log('✓ group: a screen that switches its remote off leaves the phones');
+    // «Apri il telecomando» with no other screen on: the page says which group it looks in
+    const alone = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    await mock(alone);
+    const ph4 = await alone.newPage();
+    ph4.on('pageerror', e => errors.push('phone4: ' + e.message));
+    await ph4.goto(open);
+    await waitFor(() => ph4.textContent('#r-groupnote').then(t => /Nessuno schermo del gruppo «casa»/.test(t)), 8000, 'empty group note');
+    assert.equal(await ph4.isVisible('#r-unpaired'), true);
+    // B switches its remote on again: it shows up by itself
+    await B.p.evaluate(() => { const s = window.salotto.store; s.save('remote', { ...s.load('remote'), enabled: true, off: false }); return window.salotto.sync.syncNow(); });
+    await waitFor(() => ph4.textContent('#r-name').then(t => t === 'Cucina'), 25000, 'B appears by itself');
+    assert.equal(await ph4.isVisible('#r-groupnote'), false);
+    await alone.close();
+    console.log('✓ group: empty group explained; a screen switched on later appears by itself');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

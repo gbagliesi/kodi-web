@@ -6,6 +6,12 @@ import { BUILD, versionLabel } from './version.js';
 const $ = (id) => document.getElementById(id);
 const KEY = 'salotto-remote:screens';
 const LAST = 'salotto-remote:last';
+const SYNCED = 'salotto-remote:synced'; // { "<base> <token> <group>": { rev, rooms: { room: name } } }
+const HIDDEN = 'salotto-remote:hidden'; // rooms of the group removed by hand from this phone
+const SEEDS = 'salotto-remote:seeds';   // [{ base, token, g, me }]: groups to look in, from «Apri il telecomando» of Salotto
+const GROUP_RE = /^[a-z0-9-]{1,40}$/;
+const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const writeJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
 
 // ---------------------------------------------------------------- paired screens
 function loadScreens() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
@@ -16,7 +22,32 @@ function fromHash(hash = location.hash) {
   const p = new URLSearchParams(String(hash).replace(/^[^#]*#?/, ''));
   const room = p.get('r'), base = p.get('w');
   if (!room || !/^[A-Za-z0-9_-]{16,64}$/.test(room) || !/^https:\/\//.test(base || '') && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base || '')) return null;
-  return { room, base: base.replace(/\/+$/, ''), token: p.get('t') || '', name: p.get('n') || 'Salotto' };
+  const out = { room, base: base.replace(/\/+$/, ''), token: p.get('t') || '', name: p.get('n') || 'Salotto' };
+  const g = (p.get('g') || '').toLowerCase();
+  if (GROUP_RE.test(g)) out.g = g; // sync group of the screen: its other screens come by themselves
+  return out;
+}
+/** A screen paired by hand again is no longer hidden. */
+function unhide(room) {
+  const h = readJSON(HIDDEN, []);
+  if (h.includes(room)) writeJSON(HIDDEN, h.filter(r => r !== room));
+}
+
+/** «Apri il telecomando» in Salotto's settings: #w=…&t=…&g=…&me=… (no room) = look in that group. */
+function seedFromHash(hash = location.hash) {
+  const p = new URLSearchParams(String(hash).replace(/^[^#]*#?/, ''));
+  const base = p.get('w') || '', g = (p.get('g') || '').toLowerCase();
+  if (p.get('r') || !GROUP_RE.test(g) || !/^https:\/\//.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) return null;
+  const me = p.get('me') || '';
+  return { base: base.replace(/\/+$/, ''), token: p.get('t') || '', g, me: /^[A-Za-z0-9_-]{16,64}$/.test(me) ? me : '' };
+}
+{
+  const seed = seedFromHash();
+  if (seed) {
+    const list = readJSON(SEEDS, []).filter(x => !(x.base === seed.base && x.token === seed.token && x.g === seed.g));
+    writeJSON(SEEDS, [...list, seed].slice(-5));
+    history.replaceState(null, '', location.pathname + location.search);
+  }
 }
 
 let screens = loadScreens();
@@ -29,7 +60,8 @@ let screen = null;
     const old = screens.find(s => s.room === h.room);
     if (old) Object.assign(old, h); else screens.push(h);
     saveScreens(screens);
-    screen = h;
+    unhide(h.room);
+    screen = old || h;
   } else {
     const last = localStorage.getItem(LAST);
     screen = screens.find(s => s.room === last) || screens[0] || null;
@@ -118,6 +150,11 @@ function onMessage(data) {
       tvOnline = true;
       state = m.s || null;
       if (m.name && screen && m.name !== screen.name) { screen.name = m.name; saveScreens(screens); }
+      if (typeof m.group === 'string' && screen && (GROUP_RE.test(m.group) ? m.group : '') !== (screen.g || '')) {
+        // the screen's sync group (older pairings didn't have it, or it was changed there)
+        if (GROUP_RE.test(m.group)) screen.g = m.group; else delete screen.g;
+        saveScreens(screens); syncScreens();
+      }
       setDot();
       renderState();
       break;
@@ -268,7 +305,7 @@ function showTab(name) {
   tab = name;
   document.querySelectorAll('.r-tabbtn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   for (const t of ['remote', 'channels', 'guide', 'screens']) $('tab-' + t).hidden = t !== name;
-  if (name === 'screens') renderScreens();
+  if (name === 'screens') { renderScreens(); syncScreens(); }
   if (name !== 'remote') { epg.load().then(() => { renderChannels(); renderGuide(); }); needChannels(); }
   if (name === 'channels') { renderSources(); renderChannels(); }
   if (name === 'guide') { renderSources(); renderGuide(); }
@@ -503,7 +540,7 @@ function renderScreens(ask = true) {
     const pick = el('button', 'r-ch-main');
     pick.append(el('span', 'r-dot ' + (on ? 'on' : on === false ? 'off' : '')));
     const txt = el('span', 'r-ch-text');
-    txt.append(el('span', 'r-ch-name', nameOf(s)), el('span', 'r-ch-next', (cur ? 'In uso · ' : '') + (on ? 'acceso' : on === false ? 'spento o Salotto chiuso' : 'controllo…')));
+    txt.append(el('span', 'r-ch-name', nameOf(s)), el('span', 'r-ch-next', (cur ? 'In uso · ' : '') + (on ? 'acceso' : on === false ? 'spento o Salotto chiuso' : 'controllo…') + (s.synced ? ' · dal gruppo «' + s.g + '»' : '')));
     pick.append(txt);
     pick.addEventListener('click', () => { if (!cur) useScreen(s); showTab('remote'); });
     const i = screens.indexOf(s);
@@ -518,6 +555,69 @@ function renderScreens(ask = true) {
     row.append(pick, tools);
     return row;
   }));
+}
+// The screens of a sync group announce themselves through the Worker ("screen/<room>" entries,
+// see sync.js): a phone paired with one of them asks for the list and adds the others, with the
+// same Worker address and token. Only what changed since the last visit travels.
+let syncing = null;
+function syncScreens() {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    const store = readJSON(SYNCED, {});
+    const used = new Set();
+    for (const s of [...readJSON(SEEDS, []), ...screens]) {
+      if (!s.g) continue;
+      const k = [s.base, s.token || '', s.g].join(' ');
+      if (used.has(k)) continue;
+      used.add(k);
+      const g = store[k] ||= { rev: 0, rooms: {} };
+      try {
+        const u = new URL(s.base + '/sync');
+        u.searchParams.set('group', s.g);
+        if (s.token) u.searchParams.set('token', s.token);
+        const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ since: g.rev, changes: [] }), cache: 'no-store' });
+        if (!r.ok) continue; // old Worker, no sync: only the screens paired by hand
+        const res = await r.json();
+        if (res.full) g.rooms = {};
+        for (const [id, e] of Object.entries(res.entries || {})) {
+          if (!id.startsWith('screen/')) continue;
+          const room = id.slice(7);
+          if (!/^[A-Za-z0-9_-]{16,64}$/.test(room)) continue;
+          if (e && e.v) g.rooms[room] = String(e.v.name || 'Salotto').slice(0, 40); else delete g.rooms[room];
+        }
+        g.rev = +res.rev || 0;
+      } catch { /* offline: try again later */ }
+    }
+    for (const k of Object.keys(store)) if (!used.has(k)) delete store[k];
+    writeJSON(SYNCED, store);
+    mergeSynced(store);
+  })().finally(() => { syncing = null; });
+  return syncing;
+}
+function mergeSynced(store) {
+  const hidden = new Set(readJSON(HIDDEN, []));
+  for (const seed of readJSON(SEEDS, [])) if (seed.me) hidden.add(seed.me); // the device that opened the remote
+  const keep = new Set();
+  let changed = false;
+  for (const [k, g] of Object.entries(store)) {
+    const [base, token, group] = k.split(' ');
+    for (const [room, name] of Object.entries(g.rooms)) {
+      keep.add(room);
+      const s = screens.find(x => x.room === room);
+      if (s) { if (s.name !== name) { s.name = name; changed = true; } continue; }
+      if (hidden.has(room)) continue;
+      screens.push({ room, base, token, name, g: group, synced: true });
+      changed = true;
+    }
+  }
+  // a screen that left the group (telecomando switched off there) goes away, unless paired by hand
+  const gone = screens.filter(s => s.synced && !keep.has(s.room));
+  if (gone.length) { screens = screens.filter(s => !gone.includes(s)); changed = true; }
+  if (!changed) return;
+  saveScreens(screens);
+  if (gone.includes(screen)) { if (screens[0]) useScreen(screens[0]); else { screen = null; reconnect(); setView(); } }
+  else if (!screen && screens[0]) useScreen(screens[0]);
+  if (tab === 'screens') renderScreens();
 }
 function moveScreen(i, d) {
   const j = i + d;
@@ -541,6 +641,9 @@ function editScreen(s) {
     if (!confirm('Rimuovere «' + nameOf(s) + '» da questo telefono?')) return;
     const cur = s === screen;
     screens = screens.filter(x => x !== s); saveScreens(screens);
+    // a screen of the group would come back with the next sync: remember it was removed
+    const hidden = readJSON(HIDDEN, []);
+    if (!hidden.includes(s.room)) writeJSON(HIDDEN, [...hidden, s.room].slice(-100));
     closeSheet();
     if (cur) { if (screens[0]) useScreen(screens[0]); else { screen = null; reconnect(); setView(); } }
     renderScreens(false);
@@ -557,9 +660,11 @@ function addScreen(text) {
   const h = fromHash(String(text || '').trim());
   if (!h) return false;
   const old = screens.find(s => s.room === h.room);
-  if (old) Object.assign(old, h); else screens.push(h);
+  if (old) { Object.assign(old, h); delete old.synced; } else screens.push(h);
   saveScreens(screens);
+  unhide(h.room);
   useScreen(old || h);
+  syncScreens();
   toast(old ? 'Schermo «' + nameOf(old) + '» già collegato' : 'Schermo aggiunto');
   renderScreens();
   return true;
@@ -719,8 +824,9 @@ function setView() {
   if (screen) {
     const p = new URLSearchParams({ r: screen.room, w: screen.base, n: screen.name });
     if (screen.token) p.set('t', screen.token);
+    if (screen.g) p.set('g', screen.g);
     history.replaceState(null, '', '#' + p.toString());
-  }
+  } else if (location.hash) history.replaceState(null, '', location.pathname + location.search); // the last one was removed
   setDot();
   renderState();
 }
@@ -730,6 +836,8 @@ epg.onUpdate(() => { renderState(); renderChannels(); renderGuide(); });
 setView();
 epg.load().then(renderState);
 connect();
+syncScreens();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncScreens(); });
 window.salottoRemote = { get state() { return state; }, get list() { return list; }, get sources() { return sources; } };
 
 // ---------------------------------------------------------------- updates

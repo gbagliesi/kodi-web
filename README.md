@@ -76,7 +76,8 @@ JavaScript.
 - **Telecomando dal cellulare**: inquadri un codice QR (anche dall'app del
   telecomando, con la fotocamera o da una foto) e il telefono cambia canale,
   regola volume e sincronia audio, mostra canali e guida TV e muove le frecce
-  dello schermo, anche da un'altra rete
+  dello schermo, anche da un'altra rete; abbinato uno schermo, trova da solo
+  gli altri del gruppo di sincronizzazione
 - **Sincronizzazione tra dispositivi** attraverso il Worker Cloudflare:
   preferiti, punti di ripresa, ordini, add-on con le loro impostazioni (anche
   la chiave di YouTube), canali YouTube salvati e opzioni. Gruppi separati

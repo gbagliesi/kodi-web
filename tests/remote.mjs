@@ -43,7 +43,8 @@ function buildGuide() {
 }
 const GUIDE = buildGuide();
 
-const { default: worker, RemoteRoom } = await import(path.join(ROOT, 'cloudflare/worker.js'));
+const { default: worker, RemoteRoom, SyncStore } = await import(path.join(ROOT, 'cloudflare/worker.js'));
+const { DatabaseSync } = await import('node:sqlite');
 
 // ---------------------------------------------------------------- the relay, as on Cloudflare
 function fakeCtx() {
@@ -60,7 +61,15 @@ const REMOTE = {
   idFromName: (n) => n,
   get: (id) => { if (!rooms.has(id)) rooms.set(id, new RemoteRoom(fakeCtx())); return rooms.get(id); },
 };
-const env = { TOKEN: 'tok', REMOTE };
+// the sync store (screens of a group announce themselves there), on node:sqlite
+function sqlCtx() {
+  const db = new DatabaseSync(':memory:');
+  const sql = { exec(q, ...b) { const st = db.prepare(q); const rows = /^\s*SELECT/i.test(q) ? st.all(...b) : (st.run(...b), []); return { toArray: () => rows.map(r => ({ ...r })) }; } };
+  return { storage: { sql } };
+}
+const stores = new Map();
+const SYNC = { idFromName: (n) => n, get: (id) => { if (!stores.has(id)) stores.set(id, new SyncStore(sqlCtx())); return stores.get(id); } };
+const env = { TOKEN: 'tok', REMOTE, SYNC };
 
 /** A browser WebSocket (Playwright route) connected to the Worker. */
 async function bridge(route) {
@@ -118,6 +127,12 @@ async function mock(context) {
   await context.route(/^https:\/\/(example\.org|de1\.api\.radio-browser\.info|archive\.org|www\.gstatic\.com)\//, r => r.fulfill({ status: 404, body: '' }));
   await context.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'window.Hls={isSupported:()=>true,Events:{ERROR:"e"},ErrorTypes:{},prototype:{}};window.Hls=Object.assign(function(){return{on(){},loadSource(u){window.__hlsSrc=u},attachMedia(){},destroy(){},stopLoad(){},startLoad(){}}},window.Hls);' }));
   await context.routeWebSocket(/\/remote\/ws/, bridge);
+  await context.route(RELAY + '/sync**', async (r) => {
+    const q = r.request();
+    if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'Content-Type' } });
+    const res = await worker.fetch(new Request(q.url(), { method: q.method(), body: q.postData() || undefined, headers: { 'Content-Type': 'application/json' } }), env);
+    r.fulfill({ status: res.status, contentType: 'application/json', body: await res.text(), headers: { 'access-control-allow-origin': '*' } });
+  });
   await context.route(RELAY + '/remote/status**', async (r) => {
     const res = await worker.fetch(new Request(r.request().url()), env);
     r.fulfill({ status: res.status, contentType: 'application/json', body: await res.text(), headers: { 'access-control-allow-origin': '*' } });
@@ -523,6 +538,108 @@ async function uiTests() {
   }
 }
 
+// Two screens of the group «casa»: a phone paired with one finds the other by itself; removed by
+// hand it stays away; a screen that switches its remote off leaves the phones of the group.
+async function groupTests() {
+  const server = spawn(process.execPath, [path.join(ROOT, 'server.js'), '--port', String(PORT), '--host', '127.0.0.1'], { stdio: 'ignore' });
+  const browser = await chromium.launch();
+  const errors = [];
+  const ROOM_A = 'aaaaaaaaaaaaaaaaaaaaaaaa', ROOM_B = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+  try {
+    await waitFor(() => fetch(BASE).then(r => r.ok).catch(() => false), 8000, 'server');
+    const screenAt = async (room, name) => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+      await mock(ctx);
+      await ctx.addInitScript(([relay, room, name]) => {
+        if (!localStorage.getItem('salotto:settings')) localStorage.setItem('salotto:settings', JSON.stringify({ proxyUrl: relay, proxyToken: 'tok' }));
+        if (!localStorage.getItem('salotto:remote')) localStorage.setItem('salotto:remote', JSON.stringify({ room, name, enabled: true }));
+      }, [RELAY, room, name]);
+      const p = await ctx.newPage();
+      p.on('pageerror', e => errors.push(name + ': ' + e.message));
+      await p.goto(BASE + '#/remote');
+      await p.waitForSelector('.qr-box svg');
+      return { ctx, p };
+    };
+    const A = await screenAt(ROOM_A, 'Salotto grande');
+    const B = await screenAt(ROOM_B, 'Cucina');
+    const inStore = () => Object.keys(Object.fromEntries((SYNC.get('sync:casa').sql.exec('SELECT id FROM entries WHERE v IS NOT NULL').toArray()).map(r => [r.id, 1])));
+    await waitFor(() => inStore().includes('screen/' + ROOM_A) && inStore().includes('screen/' + ROOM_B), 15000, 'screens announced');
+    const link = await A.p.inputValue('.remote-link');
+    assert.equal(new URLSearchParams(new URL(link).hash.slice(1)).get('g'), 'casa');
+    assert.match(await A.p.textContent('.remote-page'), /gruppo «casa»/);
+    // each screen knows the other one too, so an older copy never deletes it
+    await waitFor(() => B.p.evaluate((a) => !!JSON.parse(localStorage.getItem('salotto:screens') || '{}')[a], ROOM_A), 15000, 'B knows A');
+
+    const phoneCtx = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block' });
+    await mock(phoneCtx);
+    const ph = await phoneCtx.newPage();
+    ph.on('pageerror', e => errors.push('phone: ' + e.message));
+    const list = () => ph.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens') || '[]'));
+    await ph.goto(link);
+    await waitFor(async () => (await list()).length === 2, 8000, 'other screen found');
+    const b = (await list()).find(s => s.room === ROOM_B);
+    assert.deepEqual({ ...b }, { room: ROOM_B, base: RELAY, token: 'tok', name: 'Cucina', g: 'casa', synced: true });
+    await ph.click('.r-tabbtn[data-tab=screens]');
+    await waitFor(() => ph.textContent('#r-scrlist').then(t => /Cucina/.test(t) && /dal gruppo «casa»/.test(t)), 8000, 'shown in list');
+    if (SHOTS) await ph.screenshot({ path: path.join(SHOTS, 'remote-group.png') });
+    // the found screen can be controlled
+    await ph.click('.r-ch-main:has-text("Cucina")');
+    await waitFor(() => ph.getAttribute('#r-dot', 'class').then(c => /\bon\b/.test(c)), 8000, 'B online');
+    assert.equal(await ph.textContent('#r-name'), 'Cucina');
+    console.log('✓ group: a phone paired with one screen finds and controls the others of the group');
+
+    // an older pairing (no group in the link) learns it from the screen
+    const old = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block' });
+    await mock(old);
+    const ph2 = await old.newPage();
+    ph2.on('pageerror', e => errors.push('phone2: ' + e.message));
+    await ph2.goto(link.replace(/&g=casa/, ''));
+    await waitFor(() => ph2.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens') || '[]').length === 2), 10000, 'old pairing finds B');
+    console.log('✓ group: a pairing from before 0.30 learns the group from the screen');
+
+    // «Apri il telecomando» in the settings of A: the remote on that device finds B, not A itself
+    await A.p.goto(BASE + '#/settings');
+    const open = await A.p.getAttribute('#open-remote', 'href');
+    assert.match(open, /remote\/#w=.*&g=casa&me=a+/);
+    const self = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    await mock(self);
+    const ph3 = await self.newPage();
+    ph3.on('pageerror', e => errors.push('phone3: ' + e.message));
+    await ph3.goto(open);
+    await waitFor(() => ph3.textContent('#r-name').then(t => t === 'Cucina'), 8000, 'opened remote controls B');
+    assert.deepEqual((await ph3.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens')))).map(s => s.room), [ROOM_B]);
+    assert.doesNotMatch(ph3.url(), /me=/);
+    await ph3.reload();
+    await waitFor(() => ph3.getAttribute('#r-dot', 'class').then(c => /\bon\b/.test(c)), 8000, 'B online after reload');
+    await self.close();
+    console.log('✓ settings: «Apri il telecomando» opens the remote with the screens of the group');
+
+    // removed by hand: does not come back with the next sync, only with its QR
+    await ph.click('.r-tabbtn[data-tab=screens]');
+    await ph.click('.r-scr:has-text("Cucina") .r-scr-btn[aria-label="Rinomina o rimuovi"]');
+    ph.once('dialog', d => d.accept());
+    await ph.click('#r-sheet button.danger');
+    await waitFor(async () => (await list()).length === 1, 4000, 'removed');
+    await ph.reload();
+    await ph.click('.r-tabbtn[data-tab=screens]');
+    await new Promise(r => setTimeout(r, 1500));
+    assert.equal((await list()).length, 1, 'stays removed');
+    console.log('✓ group: a screen removed by hand stays away');
+
+    // B switches its remote off: it leaves the phones of the group
+    await B.p.evaluate(() => { const s = window.salotto.store; s.save('remote', { ...s.load('remote'), enabled: false, off: true }); return window.salotto.sync.syncNow(); });
+    await waitFor(() => !inStore().includes('screen/' + ROOM_B), 8000, 'B gone from store');
+    await ph2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => ph2.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens') || '[]').length === 1), 8000, 'B gone from phone2');
+    console.log('✓ group: a screen that switches its remote off leaves the phones');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.kill();
+  }
+}
+
 await workerUnit();
 await uiTests();
+await groupTests();
 console.log('remote: all good');

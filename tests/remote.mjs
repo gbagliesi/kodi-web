@@ -539,7 +539,8 @@ async function uiTests() {
 }
 
 // Two screens of the group «casa»: a phone paired with one finds the other by itself; removed by
-// hand it stays away; a screen that switches its remote off leaves the phones of the group.
+// hand it stays away; a screen that switches its remote off (or whose entry an old Salotto deletes)
+// stays on the phones that found it.
 async function groupTests() {
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js'), '--port', String(PORT), '--host', '127.0.0.1'], { stdio: 'ignore' });
   const browser = await chromium.launch();
@@ -635,12 +636,13 @@ async function groupTests() {
     assert.equal((await list()).length, 1, 'stays removed');
     console.log('✓ group: a screen removed by hand stays away');
 
-    // B switches its remote off: it leaves the phones of the group
+    // B switches its remote off: it leaves the group, the phones that found it remember it
     await B.p.evaluate(() => { const s = window.salotto.store; s.save('remote', { ...s.load('remote'), enabled: false, off: true }); return window.salotto.sync.syncNow(); });
     await waitFor(() => !inStore().includes('screen/' + ROOM_B), 8000, 'B gone from store');
     await ph2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await waitFor(() => ph2.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens') || '[]').length === 1), 8000, 'B gone from phone2');
-    console.log('✓ group: a screen that switches its remote off leaves the phones');
+    await waitFor(() => ph2.evaluate((b) => !Object.values(JSON.parse(localStorage.getItem('salotto-remote:synced') || '{}')).some(g => g.rooms[b]), ROOM_B), 8000, 'phone2 heard B left');
+    assert.deepEqual((await ph2.evaluate(() => JSON.parse(localStorage.getItem('salotto-remote:screens')))).map(s => s.room).sort(), [ROOM_A, ROOM_B], 'B remembered');
+    console.log('✓ group: a screen found once stays on the phone when it leaves the group');
     // «Apri il telecomando» with no other screen on: the page says which group it looks in
     const alone = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
     await mock(alone);

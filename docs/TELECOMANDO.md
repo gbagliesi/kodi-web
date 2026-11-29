@@ -124,8 +124,9 @@ Ogni schermo ha il suo link: il telefono li ricorda tutti.
 Basta abbinarne **uno**: gli altri schermi dello stesso gruppo di
 sincronizzazione (Impostazioni → Sincronizzazione, di solito «casa») con il
 telecomando acceso compaiono da soli, con la scritta «dal gruppo». Uno schermo
-nuovo appare sui telefoni appena accendi lì il telecomando; uno che lo spegne
-sparisce. Funziona anche con i link abbinati prima della 0.30: il telefono
+nuovo appare sui telefoni appena accendi lì il telecomando. Uno schermo
+trovato una volta resta nell'elenco anche se lì spegni il telecomando (lo
+vedi come spento): lo togli solo tu, con ✎ → Rimuovi. Funziona anche con i link abbinati prima della 0.30: il telefono
 impara il gruppo la prima volta che si collega allo schermo.
 
 - Il pallino è verde se Salotto è aperto su quello schermo, rosso se è spento.

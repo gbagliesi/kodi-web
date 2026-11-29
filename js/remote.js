@@ -614,12 +614,10 @@ function groupNote(done = false) {
 function mergeSynced(store) {
   const hidden = new Set(readJSON(HIDDEN, []));
   for (const seed of readJSON(SEEDS, [])) if (seed.me) hidden.add(seed.me); // the device that opened the remote
-  const keep = new Set();
   let changed = false;
   for (const [k, g] of Object.entries(store)) {
     const [base, token, group] = k.split(' ');
     for (const [room, name] of Object.entries(g.rooms)) {
-      keep.add(room);
       const s = screens.find(x => x.room === room);
       if (s) { if (s.name !== name) { s.name = name; changed = true; } continue; }
       if (hidden.has(room)) continue;
@@ -627,13 +625,12 @@ function mergeSynced(store) {
       changed = true;
     }
   }
-  // a screen that left the group (telecomando switched off there) goes away, unless paired by hand
-  const gone = screens.filter(s => s.synced && !keep.has(s.room));
-  if (gone.length) { screens = screens.filter(s => !gone.includes(s)); changed = true; }
+  // A screen found once stays on this phone, like one paired by hand: if it leaves the group
+  // (telecomando switched off there, or an old Salotto in the group deletes the entry for a
+  // moment) it just shows as off. Only ✎ → «Rimuovi» takes it away.
   if (!changed) return;
   saveScreens(screens);
-  if (gone.includes(screen)) { if (screens[0]) useScreen(screens[0]); else { screen = null; reconnect(); setView(); } }
-  else if (!screen && screens[0]) useScreen(screens[0]);
+  if (!screen && screens[0]) useScreen(screens[0]);
   if (tab === 'screens') renderScreens();
 }
 function moveScreen(i, d) {

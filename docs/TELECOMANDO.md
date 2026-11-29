@@ -40,6 +40,13 @@ o «iPad cucina»), vedere quanti telefoni sono collegati e:
 Il QR e il link contengono la chiave dello schermo e il token del proxy:
 dalli solo a chi deve usare il telecomando.
 
+### Aprirlo dallo stesso dispositivo
+
+In Salotto, **Impostazioni → Telecomando dal cellulare → 🎮 Apri il
+telecomando** apre il telecomando su questo dispositivo (per esempio il
+telefono su cui usi anche Salotto): trova da solo gli schermi del gruppo di
+sincronizzazione, senza codice QR.
+
 ## Installarlo come app
 
 Il telecomando è un'app separata da Salotto (indirizzo `…/kodi-web/remote/`),
@@ -49,8 +56,9 @@ quindi sul telefono puoi avere installate tutte e due.
   oppure menu ⋮ → «Installa app». L'app ritrova tutti gli schermi abbinati.
 - **iPhone (Safari)**: scegli prima lo schermo, poi Condividi (□↑) →
   «Aggiungi alla schermata Home». Sull'iPhone l'app della schermata Home ha
-  una memoria separata da Safari: per aggiungere altri schermi incolla il loro
-  link nella scheda **Schermi**.
+  una memoria separata da Safari: gli schermi dello stesso gruppo di
+  sincronizzazione arrivano da soli, gli altri si aggiungono incollando il
+  loro link nella scheda **Schermi**.
 
 Se in passato avevi installato il telecomando quando stava in `remote.html` e
 si confondeva con Salotto, disinstalla tutte e due le app e reinstallale. I
@@ -110,11 +118,19 @@ Salotto.
 
 Ogni schermo ha il suo link: il telefono li ricorda tutti.
 
+Basta abbinarne **uno**: gli altri schermi dello stesso gruppo di
+sincronizzazione (Impostazioni → Sincronizzazione, di solito «casa») con il
+telecomando acceso compaiono da soli, con la scritta «dal gruppo». Uno schermo
+nuovo appare sui telefoni appena accendi lì il telecomando; uno che lo spegne
+sparisce. Funziona anche con i link abbinati prima della 0.30: il telefono
+impara il gruppo la prima volta che si collega allo schermo.
+
 - Il pallino è verde se Salotto è aperto su quello schermo, rosso se è spento.
 - Tocca uno schermo per comandare quello. Puoi anche toccare il nome in alto.
 - **▲ ▼** cambiano l'ordine dell'elenco.
 - **✎** dà allo schermo un nome valido solo su questo telefono e permette di
-  rimuoverlo.
+  rimuoverlo. Uno schermo del gruppo rimosso non torna più da solo: torna se
+  inquadri di nuovo il suo QR.
 - Si può aggiungere uno schermo con **📷 Inquadra il codice QR** oppure
   incollando il suo link.
 - In fondo ci sono la versione e **⟳ Forza aggiornamento**.

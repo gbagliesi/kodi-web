@@ -6,8 +6,10 @@
 // The state is cut into small entries ("fav/<key>", "resume/<key>", "addon/<id>"…); each device
 // remembers a fingerprint of what it last agreed with the Worker, so it sends only what changed
 // here and receives only what changed elsewhere. The newest change of an entry wins.
+// Every screen with the phone remote on also announces itself ("screen/<room>" = { name }), so a
+// phone paired with one screen of the group finds the others by itself (remote.js).
 // Device-only things never travel: proxy address and token, Android floating
-// window, the phone remote's pairing, the last page visited.
+// window, the last page visited.
 import { load, save, onChange } from './storage.js';
 import * as addons from './addons.js';
 
@@ -15,7 +17,7 @@ const CONF = 'sync';            // { on, group } – this device only
 const STATE = 'sync-state';     // { rev, joined, snap: { id: "hash.t" }, pending: { id: v } }
 const MAPS = ['resume', 'avsync', 'subsync'];
 const SETTINGS_KEYS = ['autoResume', 'viewMode', 'repositories', 'startPage', 'startLabel', 'addonOrder'];
-const WATCHED = new Set(['favourites', 'sort', 'settings', 'subs', 'addons', ...MAPS]);
+const WATCHED = new Set(['favourites', 'sort', 'settings', 'subs', 'addons', 'remote', 'screens', ...MAPS]);
 const PUSH_DELAY = 8000;        // changes are sent together, a few seconds after the first one
 const MAX_VALUE = 60000;        // per entry (the Worker takes up to 64 KB)
 const POLL = 120000;            // while the app is on screen, look for changes of the others
@@ -81,6 +83,10 @@ export async function entries() {
   for (const k of SETTINGS_KEYS) if (k in s) out['settings/' + k] = s[k];
   const subs = load('subs', null);
   if (subs) out.subs = subs;
+  // the screens of the group: the others as received, this one if its phone remote is on
+  const me = load('remote', null);
+  for (const [room, v] of Object.entries(load('screens', {}) || {})) if (v && room !== me?.room) out['screen/' + room] = v;
+  if (me && me.room && me.enabled) out['screen/' + me.room] = { name: String(me.name || 'Salotto').slice(0, 40) };
   for (const [id, rec] of Object.entries(load('addons', {}) || {})) {
     // add-ons loaded from a file on this device can't be installed elsewhere
     if (rec && rec.manifestUrl) out['addon/' + id] = { u: rec.manifestUrl, s: rec.source || 'url', e: rec.enabled !== false, c: rec.settings || {} };
@@ -140,6 +146,13 @@ async function apply(got, snapT) {
       keep('settings', save('settings', s));
     }
     if (by.subs) { const [, v] = by.subs[0]; keep('subs', save('subs', v == null ? {} : v)); }
+    if (by.screen) {
+      // this screen's own entry follows its own settings: a change from elsewhere is sent back
+      const own = load('remote', null)?.room;
+      const m = load('screens', {}) || {};
+      for (const [k, v] of by.screen) { if (k === own) continue; if (v == null) delete m[k]; else m[k] = v; }
+      keep('screen', save('screens', m));
+    }
   } finally { applying = false; }
   for (const [k, v, id] of by.astore || []) {
     const i = k.indexOf('/');

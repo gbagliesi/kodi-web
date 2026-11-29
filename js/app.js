@@ -1318,8 +1318,10 @@ function renderSettings() {
     h('div', { class: 'field' }, h('label', { for: 'proxy-token' }, 'Token del proxy'), token,
       h('div', { class: 'hint' }, 'Lo stesso valore impostato come TOKEN nel proxy (obbligatorio sul Worker Cloudflare). Impedisce ad altri di usarlo.')),
     h('div', { class: 'field' }, h('label', {}, 'Telecomando dal cellulare'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn focusable', onclick: () => go('remote') }, '📱 Collega il cellulare')),
-      h('div', { class: 'hint' }, 'Usa il cellulare come telecomando di questo schermo: canali, volume, pausa, sincronia audio e guida TV. Serve il proxy Cloudflare.')),
+      h('div', { class: 'actions' }, h('button', { class: 'btn focusable', onclick: () => go('remote') }, '📱 Collega il cellulare'),
+        isTvApp ? null : h('a', { class: 'btn focusable', id: 'open-remote', href: remote.openUrl(), target: '_blank', rel: 'noopener' }, '🎮 Apri il telecomando')),
+      h('div', { class: 'hint' }, 'Usa il cellulare come telecomando di questo schermo: canali, volume, pausa, sincronia audio e guida TV. Serve il proxy Cloudflare.'),
+      isTvApp ? null : h('div', { class: 'hint' }, '«Apri il telecomando» lo apre su questo dispositivo, con gli schermi già abbinati e quelli del gruppo di sincronizzazione.')),
     syncField(),
     h('div', { class: 'field', id: 'access-field', hidden: true }, h('label', {}, 'Accessi al tuo Salotto'),
       h('div', { class: 'actions' }, h('button', { class: 'btn focusable', id: 'access-btn', onclick: () => go('access') }, '👥 Chi si collega')),
@@ -1493,6 +1495,7 @@ async function renderRemote() {
     h('p', {}, 'Inquadra il codice con la fotocamera del cellulare e apri il link: il cellulare diventa il telecomando di questo schermo. Poi sul cellulare aggiungi la pagina alla schermata Home per riaprirla al volo.'),
     qrBox,
     h('div', { class: 'hint', id: 'remote-status' }, remoteLine(remote.status())),
+    sync.config().on ? h('div', { class: 'hint' }, 'Un cellulare collegato a questo schermo trova da solo anche gli altri schermi del gruppo «' + sync.config().group + '» con il telecomando acceso (e i cellulari degli altri schermi trovano questo).') : null,
     h('div', { class: 'field' }, h('label', { for: 'remote-name' }, 'Nome di questo schermo (lo vedi sul cellulare)'), name,
       h('div', { class: 'actions' }, h('button', { class: 'btn focusable', onclick: () => { remote.setName(name.value); toast('Nome salvato'); route(); } }, 'Salva il nome'))),
     h('div', { class: 'field' }, h('label', {}, 'Oppure manda questo link al cellulare'), link,
@@ -1501,7 +1504,7 @@ async function renderRemote() {
     h('div', { class: 'actions' },
       h('button', { class: 'btn focusable', onclick: () => { remote.stop(false); toast('Telecomando spento'); route(); } }, 'Spegni il telecomando'),
       h('button', { class: 'btn danger focusable', onclick: async () => {
-        if (await confirmBox('Scollega i cellulari', 'I cellulari collegati smetteranno di funzionare e serve un nuovo codice QR.', 'Scollega', true)) { remote.stop(true); remote.start(); route(); }
+        if (await confirmBox('Scollega i cellulari', 'I cellulari collegati smetteranno di funzionare e serve un nuovo codice QR.' + (sync.config().on ? ' Attenzione: con la sincronizzazione attiva, i cellulari che comandano altri schermi del gruppo ritrovano questo da soli; per escluderli davvero cambia il token del proxy.' : ''), 'Scollega', true)) { remote.stop(true); remote.start(); route(); }
       } }, 'Scollega tutti i cellulari')),
   ));
   focusFirst();

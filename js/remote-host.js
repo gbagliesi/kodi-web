@@ -8,6 +8,7 @@ import { load, save, getSettings } from './storage.js';
 import { buildProxyUrl } from './addons.js';
 import * as player from './player.js';
 import * as yt from './youtube.js';
+import { config as syncConfig } from './sync.js';
 
 const KEY = 'remote';
 let handlers = null;       // set by app.js: sources(), channels(src), openChannel(src, i), navigate(route), back()
@@ -64,6 +65,9 @@ export async function check() {
   } catch { return 'down'; }
 }
 
+/** Sync group this screen announces itself in ('' when sync is off). */
+const group = () => { const c = syncConfig(); return c.on ? c.group : ''; };
+
 /** Address the phone opens (in the QR code). */
 export function pairUrl() {
   const r = relay(), c = config();
@@ -71,7 +75,22 @@ export function pairUrl() {
   u.search = '';
   const p = new URLSearchParams({ r: c.room, w: r ? r.base : '', n: c.name });
   if (r?.token) p.set('t', r.token);
+  const g = group();
+  if (g) p.set('g', g); // the phone then finds the other screens of the group by itself
   u.hash = p.toString();
+  return u.href;
+}
+
+/** Address of the phone remote on this device: it finds by itself the screens of the group. */
+export function openUrl() {
+  const r = relay(), c = config(), g = group();
+  const u = new URL('remote/', location.href);
+  u.search = '';
+  if (r && g) {
+    const p = new URLSearchParams({ w: r.base, g, me: c.room });
+    if (r.token) p.set('t', r.token);
+    u.hash = p.toString();
+  }
   return u.href;
 }
 
@@ -85,7 +104,7 @@ function send(msg) {
 
 function sendState() {
   if (!remotes) return;
-  send({ t: 'state', name: config().name, page: location.hash || '#/', s: player.remoteState() });
+  send({ t: 'state', name: config().name, group: group(), page: location.hash || '#/', s: player.remoteState() });
   const list = player.remoteChannels();
   const ver = list ? list.version : 0;
   if (ver !== sentList) { sentList = ver; send({ t: 'list', ...(list || { version: 0, items: [] }) }); }

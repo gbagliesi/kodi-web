@@ -611,8 +611,17 @@ async function groupTests() {
     assert.doesNotMatch(ph3.url(), /me=/);
     await ph3.reload();
     await waitFor(() => ph3.getAttribute('#r-dot', 'class').then(c => /\bon\b/.test(c)), 8000, 'B online after reload');
+    assert.equal(await ph3.isVisible('#r-back'), true, '«‹ Salotto» shown');
+    assert.equal(await ph3.getAttribute('#r-back', 'href'), '../');
     await self.close();
-    console.log('✓ settings: «Apri il telecomando» opens the remote with the screens of the group');
+    // opened from Salotto's «Telecomando» page: «‹ Salotto» closes the tab and goes back
+    await A.p.goto(BASE + '#/remote');
+    const [pop] = await Promise.all([A.ctx.waitForEvent('page'), A.p.click('#open-remote-here')]);
+    pop.on('pageerror', e => errors.push('popup: ' + e.message));
+    await pop.waitForSelector('#r-back');
+    await waitFor(() => pop.textContent('#r-name').then(t => t === 'Cucina'), 8000, 'popup controls B');
+    await Promise.all([pop.waitForEvent('close'), pop.click('#r-back')]);
+    console.log('✓ settings: «Apri il telecomando» opens the remote with the screens of the group; «‹ Salotto» goes back');
 
     // removed by hand: does not come back with the next sync, only with its QR
     await ph.click('.r-tabbtn[data-tab=screens]');

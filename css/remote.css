@@ -17,6 +17,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .r-screen { display: flex; align-items: center; gap: 6px; font-size: 20px; font-weight: 700; padding: 6px 4px; min-width: 0; }
 .r-screen span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caret { color: var(--muted); font-size: 14px; }
+.r-back { flex: none; color: var(--accent); text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 10px 8px 0; margin-right: 6px; border-right: 1px solid var(--panel-hi); }
 .r-dot { margin-left: auto; width: 12px; height: 12px; border-radius: 50%; background: #555; flex: none; }
 .r-dot.on { background: #3fcf6e; box-shadow: 0 0 8px #3fcf6e; }
 .r-dot.wait { background: var(--accent-2); }

@@ -1319,7 +1319,7 @@ function renderSettings() {
       h('div', { class: 'hint' }, 'Lo stesso valore impostato come TOKEN nel proxy (obbligatorio sul Worker Cloudflare). Impedisce ad altri di usarlo.')),
     h('div', { class: 'field' }, h('label', {}, 'Telecomando dal cellulare'),
       h('div', { class: 'actions' }, h('button', { class: 'btn focusable', onclick: () => go('remote') }, '📱 Collega il cellulare'),
-        isTvApp ? null : h('a', { class: 'btn focusable', id: 'open-remote', href: remote.openUrl(), target: '_blank', rel: 'noopener' }, '🎮 Apri il telecomando')),
+        isTvApp ? null : h('a', { class: 'btn focusable', id: 'open-remote', href: remote.openUrl(), target: '_blank', rel: 'opener' }, '🎮 Apri il telecomando')),
       h('div', { class: 'hint' }, 'Usa il cellulare come telecomando di questo schermo: canali, volume, pausa, sincronia audio e guida TV. Serve il proxy Cloudflare.'),
       isTvApp ? null : h('div', { class: 'hint' }, '«Apri il telecomando» lo apre su questo dispositivo, con gli schermi già abbinati e quelli del gruppo di sincronizzazione.')),
     syncField(),
@@ -1501,6 +1501,9 @@ async function renderRemote() {
     h('div', { class: 'field' }, h('label', {}, 'Oppure manda questo link al cellulare'), link,
       navigator.clipboard ? h('div', { class: 'actions' }, h('button', { class: 'btn focusable', onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copiato')) }, 'Copia il link')) : null,
       h('div', { class: 'hint' }, 'Il link contiene la chiave di questo schermo: dallo solo a chi può usare il telecomando.')),
+    isTvApp ? null : h('div', { class: 'field' }, h('label', {}, 'Telecomando su questo dispositivo'),
+      h('div', { class: 'actions' }, h('a', { class: 'btn focusable', id: 'open-remote-here', href: remote.openUrl(), target: '_blank', rel: 'opener' }, '🎮 Apri il telecomando')),
+      h('div', { class: 'hint' }, 'Lo apre qui, con gli altri schermi del gruppo di sincronizzazione già pronti. Per tornare a Salotto tocca «‹ Salotto» in alto a sinistra.')),
     h('div', { class: 'actions' },
       h('button', { class: 'btn focusable', onclick: () => { remote.stop(false); toast('Telecomando spento'); route(); } }, 'Spegni il telecomando'),
       h('button', { class: 'btn danger focusable', onclick: async () => {

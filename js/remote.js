@@ -591,8 +591,25 @@ function syncScreens() {
     for (const k of Object.keys(store)) if (!used.has(k)) delete store[k];
     writeJSON(SYNCED, store);
     mergeSynced(store);
+    groupNote(true);
   })().finally(() => { syncing = null; });
   return syncing;
+}
+// Opened from «Apri il telecomando» with no screen yet: say which group it looks in, and keep
+// looking while the page is on screen (a screen appears as soon as its remote is switched on).
+let groupTimer = 0;
+function groupNote(done = false) {
+  const box = $('r-groupnote');
+  const groups = [...new Set(readJSON(SEEDS, []).map(x => x.g))];
+  const show = !screen && groups.length > 0;
+  box.hidden = !show;
+  clearInterval(groupTimer); groupTimer = 0;
+  if (!show) return;
+  const g = groups.map(x => '«' + x + '»').join(', ');
+  box.textContent = done
+    ? 'Nessuno schermo del gruppo ' + g + ' ha il telecomando acceso. Sugli altri schermi apri Salotto (versione 0.30 o successiva) → 📱 Telecomando: compariranno qui da soli. Questo dispositivo non è nell\'elenco, perché non serve comandarlo da sé stesso.'
+    : 'Cerco gli schermi del gruppo ' + g + '…';
+  groupTimer = setInterval(() => { if (document.visibilityState === 'visible') syncScreens(); }, 15000);
 }
 function mergeSynced(store) {
   const hidden = new Set(readJSON(HIDDEN, []));
@@ -836,8 +853,11 @@ epg.onUpdate(() => { renderState(); renderChannels(); renderGuide(); });
 setView();
 epg.load().then(renderState);
 connect();
+groupNote();
 syncScreens();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncScreens(); });
+// a screen that switches its remote on (or opens the new version) shows up within a minute
+setInterval(() => { if (document.visibilityState === 'visible') syncScreens(); }, 60000);
 window.salottoRemote = { get state() { return state; }, get list() { return list; }, get sources() { return sources; } };
 
 // ---------------------------------------------------------------- updates

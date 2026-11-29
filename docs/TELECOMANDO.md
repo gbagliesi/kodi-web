@@ -46,6 +46,9 @@ In Salotto, **Impostazioni → Telecomando dal cellulare → 🎮 Apri il
 telecomando** apre il telecomando su questo dispositivo (per esempio il
 telefono su cui usi anche Salotto): trova da solo gli schermi del gruppo di
 sincronizzazione, senza codice QR.
+Lo stesso pulsante c'è nella pagina **📱 Telecomando** del menu. Per tornare a
+Salotto tocca **‹ Salotto** in alto a sinistra: chiude la scheda del
+telecomando e ritrovi Salotto com'era.
 
 ## Installarlo come app
 

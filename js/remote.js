@@ -819,6 +819,21 @@ renderInstall();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('../sw.js').catch(() => {});
 // the name at the top opens the list as well
 $('r-screen').addEventListener('click', () => showTab('screens'));
+// «‹ Salotto»: back to the app. Opened from Salotto («Apri il telecomando») it closes this tab and
+// Salotto's tab is there again; otherwise it opens Salotto here. Not in the installed remote app.
+{
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let opener = null;
+  try { opener = window.opener && !window.opener.closed && window.opener.location.origin === location.origin ? window.opener : null; } catch { opener = null; }
+  $('r-back').hidden = standalone && !opener;
+  $('r-back').addEventListener('click', (e) => {
+    if (!opener) return; // the link opens Salotto
+    e.preventDefault();
+    try { opener.focus(); } catch { /* ignore */ }
+    window.close();
+    setTimeout(() => { location.href = '../'; }, 400); // the browser refused to close the tab
+  });
+}
 
 // ---------------------------------------------------------------- misc
 let toastTimer = 0;

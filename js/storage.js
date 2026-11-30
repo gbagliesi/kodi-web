@@ -39,7 +39,9 @@ export const DEFAULT_SETTINGS = {
   startPage: '',         // '' = Home, 'last' = last page visited, or a page address ('#/live', '#/browse/…')
   startLabel: '',        // name of a page chosen with the 📌 button
   viewMode: 'auto',      // auto | grid | list
-  muteAds: false,        // live TV: silence the ad breaks the broadcaster marks in the stream (admute.js)
+  adMute: false,         // live TV: silence the ad breaks the broadcaster marks in the stream (admute.js).
+                         // Was «muteAds» in v0.31.0–0.31.3: renamed so that not yet updated copies of the app,
+                         // which sent it back switched off, can no longer touch it.
   repositories: ['addons/repository.json'],
 };
 

@@ -251,12 +251,24 @@ async function ui() {
     await a.click('text=Salva'); // A may still show «Riprendi» ticked
     await syncNow(a); await syncNow(b); await syncNow(a);
     assert.equal(await a.evaluate(() => window.salotto.store.getSettings().autoResume), false, 'Salva kept B\'s «Riprendi»');
-    // «Silenzia la pubblicità» belongs to each device: never sent, never received
+    // «Silenzia la pubblicità» travels with the time of the choice: the last touch wins everywhere
     await b.goto(BASE + '#/settings');
     await b.check('#muteads');
     await syncNow(b); await syncNow(a);
-    assert.equal(await a.evaluate(() => window.salotto.store.getSettings().adMute), false, 'adMute stays on B');
-    assert.equal(await b.evaluate(() => window.salotto.store.getSettings().adMute), true);
+    assert.equal(await a.evaluate(() => window.salotto.store.getAdMute()), true, 'on B, on A');
+    await waitFor(() => a.isChecked('#muteads'), 5000, 'box on A');
+    // a device with an older choice (an old copy, a race…) sends it as if new: it doesn't win
+    const old = { on: false, at: Date.now() - 3600000 };
+    const rev = await a.evaluate(() => JSON.parse(localStorage.getItem('salotto:sync-state')).rev);
+    await send({ since: rev, changes: [{ id: 'opt/admute', v: old, t: Date.now() + 1000 }] });
+    await syncNow(a); await syncNow(b);
+    assert.equal(await a.evaluate(() => window.salotto.store.getAdMute()), true, 'A keeps the newer choice');
+    assert.equal(await b.evaluate(() => window.salotto.store.getAdMute()), true, 'B too (A put the group right)');
+    assert.equal((await send({ since: 0, changes: [] })).body.entries['opt/admute'].v.on, true, 'the Worker has the newer choice again');
+    // switching it off on purpose travels
+    await a.uncheck('#muteads');
+    await syncNow(a); await syncNow(b);
+    assert.equal(await b.evaluate(() => window.salotto.store.getAdMute()), false, 'off on A, off on B');
     console.log('✓ an option at its default on a device does not undo it on the others');
 
     // ---- changes are sent on their own a few seconds later; idle visits are cheap

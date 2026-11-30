@@ -17,7 +17,11 @@ const CONF = 'sync';            // { on, group } – this device only
 const STATE = 'sync-state';     // { rev, joined, snap: { id: "hash.t" }, pending: { id: v } }
 const MAPS = ['resume', 'avsync', 'subsync'];
 const SETTINGS_KEYS = ['autoResume', 'viewMode', 'repositories', 'startPage', 'startLabel', 'addonOrder'];
-const WATCHED = new Set(['favourites', 'sort', 'settings', 'subs', 'addons', 'remote', 'screens', ...MAPS]);
+const WATCHED = new Set(['favourites', 'sort', 'settings', 'subs', 'addons', 'remote', 'screens', 'admute', ...MAPS]);
+// options carrying the time they were chosen ({ on, at }): an older choice arriving from another
+// device never replaces a newer one here, and this device sends its own back to put it right
+const STAMPED = { admute: 'admute' };
+const repush = new Set();
 const PUSH_DELAY = 8000;        // changes are sent together, a few seconds after the first one
 const MAX_VALUE = 60000;        // per entry (the Worker takes up to 64 KB)
 const POLL = 120000;            // while the app is on screen, look for changes of the others
@@ -81,6 +85,7 @@ export async function entries() {
   }
   const s = load('settings', {}) || {};
   for (const k of SETTINGS_KEYS) if (k in s) out['settings/' + k] = s[k];
+  for (const [k, key] of Object.entries(STAMPED)) { const v = load(key, null); if (v && typeof v.at === 'number') out['opt/' + k] = v; }
   const subs = load('subs', null);
   if (subs) out.subs = subs;
   // the screens of the group: the others as received, this one if its phone remote is on
@@ -144,6 +149,14 @@ async function apply(got, snapT) {
       const s = load('settings', {}) || {};
       for (const [k, v] of by.settings) { if (!SETTINGS_KEYS.includes(k)) continue; if (v == null) delete s[k]; else s[k] = v; }
       keep('settings', save('settings', s));
+    }
+    for (const [k, v, id] of by.opt || []) {
+      const key = STAMPED[k];
+      if (!key) continue;
+      const mine = load(key, null);
+      const newer = v && typeof v.at === 'number' && (!mine || typeof mine.at !== 'number' || v.at > mine.at);
+      if (newer) { if (!save(key, v)) failed.add(id); }
+      else if (mine) repush.add(id);
     }
     if (by.subs) { const [, v] = by.subs[0]; keep('subs', save('subs', v == null ? {} : v)); }
     if (by.screen) {
@@ -243,6 +256,9 @@ async function round(keepalive) {
   }
   const snapT = (id) => { const s = st.snap[id]; return s ? +s.split('.')[1] : undefined; };
   const failed = await apply(toApply, snapT);
+  // an older choice came in: forget having agreed on it, so this device's newer one goes out next
+  for (const id of repush) { delete st.snap[id]; again = true; }
+  repush.clear();
   st.pending = {};
   // what could not be written here is not agreed: it must never look like a change of this device
   for (const id of failed) {

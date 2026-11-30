@@ -185,7 +185,7 @@ try {
   await page.evaluate(() => { location.hash = '#/settings'; });
   await page.check('#muteads');
   await page.click('text=Salva');
-  assert.equal(await page.evaluate(() => import('/js/storage.js').then(s => s.getSettings().adMute)), true);
+  assert.equal(await page.evaluate(() => import('/js/storage.js').then(s => s.getAdMute())), true);
 
   // a channel that doesn't mark its ads: left alone, not even read
   await play(OTHER, 'Canale 5'); await playing();

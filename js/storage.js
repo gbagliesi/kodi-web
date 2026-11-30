@@ -50,6 +50,13 @@ export function getSettings() {
   return { ...DEFAULT_SETTINGS, ...load('settings', {}) };
 }
 
+/**
+ * «Silenzia la pubblicità»: { on, at } with the time the box was last touched (synced as
+ * "opt/admute"; the most recent touch wins on every device, whatever the others send).
+ */
+export function getAdMute() { const a = load('admute', null); return a ? !!a.on : !!getSettings().adMute; }
+export function setAdMute(on) { save('admute', { on: !!on, at: Date.now() }); }
+
 export function setSettings(patch) {
   const s = { ...getSettings(), ...patch };
   save('settings', s);

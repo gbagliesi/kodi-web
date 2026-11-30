@@ -1,7 +1,7 @@
 // Full-screen media player: native HTML5 playback, HLS via native support
 // (Safari / every iPad browser) or hls.js (desktop Chrome, Firefox, Android).
 import { focused } from './focus.js';
-import { getResume, setResume, getSettings, isFavourite, toggleFavourite, getAvSync, setAvSync } from './storage.js';
+import { getResume, setResume, getSettings, getAdMute, isFavourite, toggleFavourite, getAvSync, setAvSync } from './storage.js';
 import { getProxy, proxify } from './addons.js';
 import * as cast from './cast.js';
 import * as epg from './epg.js';
@@ -810,7 +810,7 @@ export function detachInfo() {
 let adWatch = null;
 function startAdMute() {
   stopAdMute();
-  if (!getSettings().adMute || !current || !current.item.live || current.audio || casting) return;
+  if (!getAdMute() || !current || !current.item.live || current.audio || casting) return;
   const url = current.stream.url;
   if (!admute.hasMarkers(url)) return;
   adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice });

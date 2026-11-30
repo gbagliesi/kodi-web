@@ -5,10 +5,10 @@
 // turned off while the picture on screen is inside a marked break. Channels without markers
 // (Rai, Mediaset, La7…) are left alone: no guessing, so no false alarms.
 
-/** Hosts whose live playlists were seen carrying ad markers (survey of 30/11/2026). */
+/** Streams (host + path) whose live playlists were seen carrying ad markers (survey of 30/11/2026). */
 export const MARKER_HOSTS = [
-  /(^|\.)enhanced\.live$/,               // Warner Bros. Discovery: Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery…
-  /^hlslive-web-gcdn-skycdn-it\.akamaized\.net$/, // Sky: TV8, Cielo, Sky TG24
+  /^([^/]+\.)?enhanced\.live\//,         // Warner Bros. Discovery: Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery…
+  /^hlslive-web-gcdn-skycdn-it\.akamaized\.net\/TACT\/12221\//, // Sky TG24 (TV8 and Cielo, same CDN, carry no markers)
 ];
 
 const MAX_OPEN = 5 * 60 * 1000;   // a break with no end in sight: give the sound back after 5 minutes at most
@@ -26,7 +26,7 @@ function realUrl(url) {
 
 export function hasMarkers(url) {
   const u = realUrl(url);
-  return !!u && MARKER_HOSTS.some(re => re.test(u.hostname));
+  return !!u && MARKER_HOSTS.some(re => re.test(u.hostname + u.pathname));
 }
 
 function attrs(s) {
@@ -82,33 +82,42 @@ export function parsePlaylist(text) {
         const t = segType(a['SCTE35-OUT']);
         if (t !== -1 && !AD_TYPES.has(t)) continue;
         const known = byId.get(a.ID);
-        if (known) { if (end != null) known.end = end; } else add({ id: a.ID, start, end });
+        if (known) { if (end != null) { known.end = end; known.final = true; } } else add({ id: a.ID, start, end, final: end != null });
       } else if (a['SCTE35-IN'] && a.ID) {
         const known = byId.get(a.ID);
         const close = !isNaN(endDate) ? endDate : start;
-        if (known) known.end = close;
+        if (known) { known.end = close; known.final = true; }
       }
     } else if (/^#EXT-X-CUE-OUT(:|$)/.test(line)) {
       const v = line.slice(15);
-      const d = parseFloat((attrs(v).DURATION) || v);
-      open = { id: '', start: null, end: null, dur: isFinite(d) ? d * 1000 : null };
+      const a = attrs(v);
+      const d = parseFloat(a.DURATION || v);
+      open = { id: a.ID ? 'cue-' + a.ID : '', start: null, end: null, dur: isFinite(d) ? d * 1000 : null };
+    } else if (line.startsWith('#EXT-X-CUE-SPAN:') && !open) {
+      // Sky: the CUE-OUT has left the playlist window, each segment of the break says how far in it is
+      const a = attrs(line.slice(16));
+      const m = /^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(a.TIMEFROMSIGNAL || '');
+      const back = m ? ((+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 1000 : NaN;
+      const id = a.ID ? 'cue-' + a.ID : '';
+      if (isFinite(back) && !(id && byId.has(id))) open = { id, start: null, back, end: null, dur: null, span: true };
     } else if (line.startsWith('#EXT-X-CUE-OUT-CONT:') && !open) {
       const a = attrs(line.slice(20));
       const el = parseFloat(a.ElapsedTime || a.ELAPSEDTIME), d = parseFloat(a.Duration || a.DURATION);
       if (isFinite(el)) open = { id: '', start: null, back: el * 1000, end: null, dur: isFinite(d) ? d * 1000 : null };
     } else if (/^#EXT-X-CUE-IN\b/.test(line)) {
+      const id = attrs(line.slice(14)).ID;
+      const b = id && byId.get('cue-' + id) || breaks[breaks.length - 1];
       if (open) open.closeNext = true;
-      else if (breaks.length && breaks[breaks.length - 1].id.startsWith('cue-')) breaks[breaks.length - 1].closeNext = true;
+      else if (b && b.id.startsWith('cue-')) b.closeNext = true;
     } else if (line[0] !== '#') {
       // a segment: it starts at pdt and lasts pendingDur
       if (pdt != null) {
-        const last = breaks[breaks.length - 1];
-        if (last && last.closeNext) { last.end = pdt; delete last.closeNext; }
+        for (const b of breaks) if (b.closeNext) { b.end = pdt; b.final = true; delete b.closeNext; }
         if (open) {
           if (open.closeNext) { /* CUE-OUT and CUE-IN with nothing between: ignore */ open = null; }
           else {
             const start = pdt - (open.back || 0);
-            const b = { id: 'cue-' + Math.round(start / 1000), start, end: open.dur ? start + open.dur : null };
+            const b = { id: open.id || 'cue-' + Math.round(start / 1000), start, end: open.dur ? start + open.dur : null, final: !!open.dur, ongoing: !!open.span };
             add(b);
             open = null;
           }
@@ -119,8 +128,12 @@ export function parsePlaylist(text) {
       pendingDur = 0;
     }
   }
-  const last = breaks[breaks.length - 1];
-  if (last && last.closeNext) { last.end = edge; delete last.closeNext; }
+  for (const b of breaks) {
+    if (b.closeNext) { b.end = edge; b.final = true; delete b.closeNext; }
+    // still going on at the live edge, end not known yet: until the edge (moved on at every read)
+    if (b.end == null && b.ongoing) b.end = edge;
+    delete b.ongoing;
+  }
   return { breaks, edge, target };
 }
 
@@ -167,7 +180,8 @@ export function watch(o) {
       for (const b of p.breaks) {
         const old = known.get(b.id);
         if (!old) known.set(b.id, b);
-        else if (b.end != null) old.end = b.end;
+        else if (b.final) { old.end = b.end; old.final = true; }
+        else if (!old.final && b.end != null) old.end = Math.max(old.end ?? 0, b.end);
       }
       if (p.edge) lastEdge = { at: Date.now(), edge: p.edge };
       // forget breaks long gone

@@ -1,4 +1,4 @@
-# Silenzia la pubblicità (v0.31.0)
+# Silenzia la pubblicità (v0.31.0, Sky TG24 dalla v0.31.1)
 
 Opzione in **Impostazioni → Silenzia la pubblicità nella TV in diretta** (spenta di serie, si
 sincronizza con gli altri dispositivi del gruppo).
@@ -24,7 +24,8 @@ interruzione non viene più toccata; chiudendo il player o cambiando canale l'au
 | Emittente | Canali | Marcatori nella playlist |
 |---|---|---|
 | Warner Bros. Discovery (`*.enhanced.live`) | Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery | **Sì**: `EXT-X-DATERANGE` con `SCTE35-OUT` (tipo 0x34, durata pianificata) e `SCTE35-IN` a fine spot. Visti più break in 40 minuti, precisi al secondo. |
-| Sky (`hlslive-web-gcdn-skycdn-it.akamaized.net`) | TV8, Cielo, Sky TG24 | Visti `EXT-X-CUE-SPAN` / `EXT-X-CUE-IN` su Sky TG24, da confermare |
+| Sky (`hlslive-web-gcdn-skycdn-it.akamaized.net`) | Sky TG24 | **Sì**: `EXT-X-CUE-OUT:DURATION=330,ID=…`, poi `EXT-X-CUE-SPAN:TIMEFROMSIGNAL=PT…S` su ogni segmento, `EXT-X-CUE-IN:ID=…` a fine break (visto alle 15:28–15:34). |
+| Sky | TV8, Cielo | No (stessa CDN, ma nessun marcatore in 35 minuti) |
 | Mediaset (Unified Streaming) | Canale 5, Italia 1, Rete 4, 20, Iris, La5, Focus… | No |
 | La7 (AWS MediaTailor) | La7 | No (solo discontinuità, senza segnale di spot) |
 | Rai | Rai 1/2/3, Rai News 24… | No (e poca pubblicità) |

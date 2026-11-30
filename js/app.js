@@ -1306,6 +1306,8 @@ function renderSettings() {
   const resume = h('input', { type: 'checkbox', id: 'resume', checked: s.autoResume });
   const autoPip = h('input', { type: 'checkbox', id: 'autopip', checked: s.autoPip });
   const muteAds = h('input', { type: 'checkbox', id: 'muteads', checked: s.muteAds });
+  // saved at once (not only with «Salva»): an unsaved tick looked like the option turning itself off
+  muteAds.addEventListener('change', () => { store.setSettings({ muteAds: muteAds.checked }); toast(muteAds.checked ? 'Pubblicità silenziata sui canali che la segnalano' : 'Pubblicità di nuovo con l\'audio'); });
   const starts = [['', 'Home'], ['#/live', 'TV in diretta'], ['#/guide', 'Guida TV'], ['#/video', 'Video'], ['#/music', 'Musica'], ['#/favourites', 'Preferiti'], ['last', 'L\'ultima pagina aperta']];
   if (s.startPage && !starts.some(([v]) => v === s.startPage)) starts.push([s.startPage, s.startLabel || 'Pagina scelta con 📌']);
   const startSel = h('select', { id: 'startpage' }, ...starts.map(([v, l]) => h('option', { value: v, selected: s.startPage === v }, l)));

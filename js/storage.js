@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS = {
   startPage: '',         // '' = Home, 'last' = last page visited, or a page address ('#/live', '#/browse/…')
   startLabel: '',        // name of a page chosen with the 📌 button
   viewMode: 'auto',      // auto | grid | list
+  muteAds: false,        // live TV: silence the ad breaks the broadcaster marks in the stream (admute.js)
   repositories: ['addons/repository.json'],
 };
 

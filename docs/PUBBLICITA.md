@@ -1,0 +1,40 @@
+# Silenzia la pubblicità (v0.31.0)
+
+Opzione in **Impostazioni → Silenzia la pubblicità nella TV in diretta** (spenta di serie, si
+sincronizza con gli altri dispositivi del gruppo).
+
+## Come funziona
+
+Alcune emittenti segnano l'inizio e la fine degli spot dentro lo stream HLS (segnali SCTE‑35
+riportati nella playlist come `EXT-X-DATERANGE … SCTE35-OUT/IN`, oppure `EXT-X-CUE-OUT/IN`).
+Con l'opzione attiva, sui soli canali di quelle emittenti, Salotto rilegge la playlist ogni
+6–10 secondi (pochi KB, **direttamente dall'emittente, mai dal proxy**), e quando l'immagine sullo
+schermo è dentro un'interruzione segnalata spegne l'audio e mostra «🔇 Pubblicità · audio
+silenziato» con il tempo che manca e il pulsante **Riattiva l'audio**. A fine spot l'audio torna.
+
+Niente analisi dell'immagine o del suono: nessun consumo di CPU e nessun falso allarme, perché
+si usa solo il segnale che l'emittente stessa manda ai suoi sistemi pubblicitari.
+
+Sicurezze: un'interruzione senza fine dichiarata dura al massimo 5 minuti; una durata dichiarata
+oltre 10 minuti viene ignorata; se l'utente riattiva l'audio (pulsante o volume) quella
+interruzione non viene più toccata; chiudendo il player o cambiando canale l'audio torna sempre.
+
+## Indagine sui canali (30/11/2026, dal Mac di casa, IP italiano)
+
+| Emittente | Canali | Marcatori nella playlist |
+|---|---|---|
+| Warner Bros. Discovery (`*.enhanced.live`) | Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery | **Sì**: `EXT-X-DATERANGE` con `SCTE35-OUT` (tipo 0x34, durata pianificata) e `SCTE35-IN` a fine spot. Visti più break in 40 minuti, precisi al secondo. |
+| Sky (`hlslive-web-gcdn-skycdn-it.akamaized.net`) | TV8, Cielo, Sky TG24 | Visti `EXT-X-CUE-SPAN` / `EXT-X-CUE-IN` su Sky TG24, da confermare |
+| Mediaset (Unified Streaming) | Canale 5, Italia 1, Rete 4, 20, Iris, La5, Focus… | No |
+| La7 (AWS MediaTailor) | La7 | No (solo discontinuità, senza segnale di spot) |
+| Rai | Rai 1/2/3, Rai News 24… | No (e poca pubblicità) |
+
+L'elenco delle emittenti è `MARKER_HOSTS` in `js/admute.js`; il test è `tests/admute.mjs`.
+
+## Alternative valutate e scartate (per ora)
+
+- **Scomparsa del logo del canale** (campionare un angolo del video su canvas): richiede che lo
+  stream sia leggibile dal canvas (CORS sui segmenti video: per molti canali servirebbe il proxy),
+  va tarato canale per canale e sbaglia con promo, televendite e programmi senza logo.
+- **Salto di volume** (Web Audio): con hls.js sarebbe possibile, sul lettore nativo di iPad no;
+  gli spot italiani sono normalizzati (EBU R128), quindi il salto è debole: molti falsi positivi.

@@ -8,6 +8,7 @@ import * as epg from './epg.js';
 import * as avsync from './avsync.js';
 import * as subs from './subtitles.js';
 import * as zoom from './zoom.js';
+import * as admute from './admute.js';
 
 const UA = navigator.userAgent;
 const APPLE = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -25,7 +26,7 @@ const el = {
   cast: $('pl-cast'), route: $('pl-route'), stats: $('pl-stats'), chUp: $('pl-chup'), chDown: $('pl-chdown'), chList: $('pl-chlist'), osd: $('pl-osd'), osdNum: $('pl-osd-num'),
   osdName: $('pl-osd-name'), osdProg: $('pl-osd-prog'), prog: $('pl-prog'), info: $('pl-info'), epg: $('pl-epg'), epgCh: $('pl-epg-ch'), epgBody: $('pl-epg-body'), epgClose: $('pl-epgclose'), sync: $('pl-sync'), syncBadge: $('pl-syncbadge'), syncBox: $('pl-syncbox'), syncVal: $('pl-syncval'), syncNote: $('pl-syncnote'),
   syncEarlier: $('pl-syncearlier'), syncLater: $('pl-synclater'), syncReset: $('pl-syncreset'), syncClose: $('pl-syncclose'),
-  detach: $('pl-detach'),
+  detach: $('pl-detach'), ad: $('pl-ad'), adText: $('pl-ad-text'), adOn: $('pl-ad-on'),
   panel: $('pl-channels'), chNum: $('pl-chnum'), chItems: $('pl-chitems'), chClose: $('pl-chclose'),
 };
 
@@ -413,6 +414,7 @@ export async function play(item, stream, opts = {}) {
   pendingIndex = -1;
   updateChannelUi();
   const audio = item.type === 'audio' || /^audio\//.test(stream.mime || '');
+  stopAdMute();
   current = { item, stream, key: stream.url, audio, favEntry: opts.favEntry };
   if (yielded) { yielded = false; el.unmute.hidden = true; el.unmute.innerHTML = '&#128263; Tocca per l\'audio'; el.video.muted = false; }
   avMs = audio ? 0 : getAvSync(avKey());
@@ -458,6 +460,7 @@ export async function play(item, stream, opts = {}) {
       el.video.addEventListener('loadedmetadata', () => { el.video.currentTime = resume; showMsg('Ripresa da ' + fmt(resume), 2000); }, { once: true });
     }
     await el.video.play().catch((err) => { if (!casting && !mutedFallback(err)) showMsg('Tocca ▶ per avviare'); });
+    startAdMute();
   } catch (e) {
     showMsg(e.message);
   }
@@ -478,6 +481,7 @@ export function back(remote = false) {
 export function close() {
   if (!isOpen()) return;
   saveResume(true);
+  stopAdMute();
   if (casting) cast.stopMedia();
   const v = el.video;
   exitPip();
@@ -801,6 +805,30 @@ export function detachInfo() {
     time: isLive() ? 0 : v.currentTime, live: isLive(), muted: v.muted || yielded, paused: v.paused,
   };
 }
+// «Silenzia la pubblicità» (Impostazioni): channels whose playlists mark the ad breaks go quiet
+// during them, with a notice on screen. See admute.js.
+let adWatch = null;
+function startAdMute() {
+  stopAdMute();
+  if (!getSettings().muteAds || !current || !current.item.live || current.audio || casting) return;
+  const url = current.stream.url;
+  if (!admute.hasMarkers(url)) return;
+  adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice });
+}
+function stopAdMute() {
+  if (adWatch) { const w = adWatch; adWatch = null; w.stop(); }
+  showAdNotice(false);
+}
+function showAdNotice(on, info) {
+  const was = !el.ad.hidden;
+  el.ad.hidden = !on;
+  if (on) el.adText.textContent = '\u{1F507} Pubblicità · audio silenziato' + (info && info.left > 0 ? ' · ' + fmt(info.left) : '');
+  else if (was && adWatch && !info?.user && !el.video.muted) showMsg('Fine della pubblicità: audio riattivato', 2500);
+  if (was !== on) changed();
+}
+el.adOn.addEventListener('click', (e) => { e.stopPropagation(); if (adWatch) adWatch.unmute(); });
+export const adMuting = () => !el.ad.hidden;
+
 // Only one video has the sound: the one chosen last (this player or a detached window).
 // 'salotto-audio' { from: 'main' | window id, label } says who took it.
 let yielded = false;
@@ -906,7 +934,7 @@ cast.initCast({
     updateDetachBtn();
     updateSyncBtn();
     subs.setCasting(active);
-    if (active) zoom.reset();
+    if (active) { zoom.reset(); stopAdMute(); }
     if (!isOpen() || !current) return;
     if (active) sendToCast(localAttached ? el.video.currentTime : 0);
     else {

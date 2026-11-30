@@ -261,6 +261,12 @@ input[type=range] { accent-color: var(--accent); height: 32px; }
   display: flex; align-items: baseline; gap: 12px; max-width: 70%; padding: 10px 18px; border-radius: 14px;
   background: rgba(0, 0, 0, .7); text-shadow: 0 1px 4px #000;
 }
+.ad-notice {
+  position: absolute; top: calc(76px + var(--safe-top)); right: calc(20px + var(--safe-right)); z-index: 3;
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-radius: 14px;
+  background: rgba(0, 0, 0, .72); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000;
+}
+.ad-notice .btn { padding: 6px 12px; font-size: 14px; }
 .osd-num { font-size: 34px; font-weight: 700; color: var(--accent-2); font-variant-numeric: tabular-nums; }
 .osd-text { display: flex; flex-direction: column; min-width: 0; }
 .osd-name { font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -31,7 +31,7 @@ export function remove(key) {
 }
 
 // ---- App settings ----
-const DEFAULT_SETTINGS = {
+export const DEFAULT_SETTINGS = {
   proxyUrl: '',          // proxy base (https://x.workers.dev) or full ...proxy?url= (empty = auto-detect)
   proxyToken: '',        // optional token required by the proxy
   autoResume: true,

@@ -10,7 +10,7 @@
 // phone paired with one screen of the group finds the others by itself (remote.js).
 // Device-only things never travel: proxy address and token, Android floating
 // window, the last page visited.
-import { load, save, onChange } from './storage.js';
+import { load, save, onChange, DEFAULT_SETTINGS } from './storage.js';
 import * as addons from './addons.js';
 
 const CONF = 'sync';            // { on, group } – this device only
@@ -183,6 +183,8 @@ async function post(ep, group, body, keepalive) {
   return res.json();
 }
 
+const isDefault = (id, v) => id.startsWith('settings/') && JSON.stringify(DEFAULT_SETTINGS[id.slice(9)]) === JSON.stringify(v);
+
 async function round(keepalive) {
   const c = config();
   if (!c.on) { setStatus({ state: 'off', message: '' }); return; }
@@ -200,7 +202,9 @@ async function round(keepalive) {
       if (JSON.stringify(v).length > MAX_VALUE) continue; // the Worker would refuse it
       // add-on data seen here for the first time (e.g. just made syncable) never beats a copy
       // the other devices already share: it only fills a gap (nothing there, or a deletion)
-      if (!s) changes.push(id.startsWith('astore/') ? { id, v, t: now, weak: true } : { id, v, t: now });
+      // likewise an option still at its default value: every save of the settings writes all of
+      // them, so a device that never touched a new option must not turn it off for the group
+      if (!s) changes.push(id.startsWith('astore/') || isDefault(id, v) ? { id, v, t: now, weak: true } : { id, v, t: now });
       else if (s.split('.')[0] !== hash(v)) changes.push({ id, v, t: now });
     }
     for (const id of Object.keys(st.snap)) {

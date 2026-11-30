@@ -224,6 +224,25 @@ async function ui() {
     assert.equal(await a.evaluate(() => window.salotto.store.getSettings().viewMode), 'grid');
     assert.equal(await b.evaluate(() => window.salotto.store.getSettings().viewMode), 'grid');
     console.log('✓ an unlinked device sends nothing; the newest change wins');
+    // a new option turned on here is not turned off by a device that only has it at its default
+    // (every save of the settings writes them all): Giuseppe's «Silenzia la pubblicità» flipping
+    await a.evaluate(() => window.salotto.store.setSettings({ muteAds: true }));
+    await syncNow(a);
+    await b.evaluate(() => {
+      const st = JSON.parse(localStorage.getItem('salotto:sync-state'));
+      delete st.snap['settings/muteAds']; // as on a device that saved its settings before the option was shared
+      localStorage.setItem('salotto:sync-state', JSON.stringify(st));
+      window.salotto.store.setSettings({ muteAds: false });
+    });
+    await new Promise(r => setTimeout(r, 20));
+    await syncNow(b); await syncNow(a);
+    assert.equal(await a.evaluate(() => window.salotto.store.getSettings().muteAds), true, 'A keeps the option on');
+    assert.equal(await b.evaluate(() => window.salotto.store.getSettings().muteAds), true, 'B gets it');
+    // turning it off on purpose still travels
+    await b.evaluate(() => window.salotto.store.setSettings({ muteAds: false }));
+    await syncNow(b); await syncNow(a);
+    assert.equal(await a.evaluate(() => window.salotto.store.getSettings().muteAds), false, 'turned off on B, off on A');
+    console.log('✓ an option at its default on a device does not undo it on the others');
 
     // ---- changes are sent on their own a few seconds later; idle visits are cheap
     await b.evaluate((f) => window.salotto.store.toggleFavourite(f), fav('auto', 'Da solo'));

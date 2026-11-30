@@ -58,11 +58,54 @@ s5.ts`);
 s3.ts`);
   assert.deepEqual(p.breaks.map(b => [iso(b.start), iso(b.end)]), [['2026-11-30T14:00:00.000Z', '2026-11-30T14:01:00.000Z']]);
 }
+// Sky TG24 (30/11/2026): CUE-OUT with ID, then CUE-SPAN on every segment, CUE-IN with ID
+{
+  const p = parsePlaylist(`#EXTM3U
+#EXT-X-TARGETDURATION:10
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:28:50.750Z
+#EXTINF:2,
+s863.ts
+#EXT-X-CUE-OUT:DURATION=330,ID=1938627463,CUE="/DAlAAAAAAAAAP/wFAVzjRuHf+/+9bYkkP4BxS+gAAAAAAAAphsSYA=="
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:28:52.750Z
+#EXTINF:8,
+s864.ts
+#EXT-X-CUE-SPAN:TIMEFROMSIGNAL=PT8.00S,ID=1938627463
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:29:00.750Z
+#EXTINF:10,
+s865.ts`);
+  assert.deepEqual(p.breaks.map(b => [b.id, iso(b.start), iso(b.end), b.final]), [['cue-1938627463', '2026-11-30T14:28:52.750Z', '2026-11-30T14:34:22.750Z', true]]);
+}
+{
+  // tuned in during the break: only CUE-SPAN lines, the end is the live edge for now
+  const p = parsePlaylist(`#EXTM3U
+#EXT-X-MEDIA-SEQUENCE:179606885
+#EXT-X-CUE-SPAN:TIMEFROMSIGNAL=PT208.00S,ID=1938627463
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:32:20.750Z
+#EXTINF:10,
+s885.ts
+#EXT-X-CUE-SPAN:TIMEFROMSIGNAL=PT218.00S,ID=1938627463
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:32:30.750Z
+#EXTINF:10,
+s886.ts`);
+  assert.deepEqual(p.breaks.map(b => [b.id, iso(b.start), iso(b.end), b.final]), [['cue-1938627463', '2026-11-30T14:28:52.750Z', '2026-11-30T14:32:40.750Z', false]]);
+  // and the CUE-IN closes it
+  const q = parsePlaylist(`#EXTM3U
+#EXT-X-CUE-SPAN:TIMEFROMSIGNAL=PT308.00S,ID=1938627463
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:34:00.750Z
+#EXTINF:10,
+s894.ts
+#EXT-X-CUE-IN:ID=1938627463
+#EXT-X-PROGRAM-DATE-TIME:2026-11-30T14:34:21.950Z
+#EXTINF:10,
+s897.ts`);
+  assert.deepEqual(q.breaks.map(b => [iso(b.start), iso(b.end), b.final]), [['2026-11-30T14:28:52.750Z', '2026-11-30T14:34:21.950Z', true]]);
+}
 // a programme segment (type 0x10) and an absurd duration are not ad breaks
 assert.equal(parsePlaylist(`#EXT-X-DATERANGE:ID="x",START-DATE="2026-11-30T14:00:00Z",PLANNED-DURATION=60,SCTE35-OUT=0xFC302E00000000000000FFF00506FFBCE327B000180216435545492A19273B7FFF0000FE0F1000001000000000\n`).breaks.length, 0);
 assert.equal(parsePlaylist(`#EXT-X-DATERANGE:ID="y",START-DATE="2026-11-30T14:00:00Z",PLANNED-DURATION=3600,SCTE35-OUT=0xFC30\n`).breaks.length, 0);
 assert.ok(hasMarkers('https://streaming.aurora.enhanced.live/live/x/NOVE/CMAF/index.m3u8'));
-assert.ok(hasMarkers('https://p.workers.dev/proxy?url=' + encodeURIComponent('https://hlslive-web-gcdn-skycdn-it.akamaized.net/TACT/11223/tv8web/master.m3u8')));
+assert.ok(hasMarkers('https://p.workers.dev/proxy?url=' + encodeURIComponent('https://hlslive-web-gcdn-skycdn-it.akamaized.net/TACT/12221/web/master.m3u8?hdnts=x')));
+assert.ok(!hasMarkers('https://hlslive-web-gcdn-skycdn-it.akamaized.net/TACT/11223/tv8web/master.m3u8'));
 assert.ok(!hasMarkers('https://live02-seg.msf.cdn.mediaset.net/live/ch-c5/c5-clr.isml/index.m3u8'));
 console.log('ok parser');
 

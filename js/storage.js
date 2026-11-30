@@ -41,7 +41,8 @@ export const DEFAULT_SETTINGS = {
   viewMode: 'auto',      // auto | grid | list
   adMute: false,         // live TV: silence the ad breaks the broadcaster marks in the stream (admute.js).
                          // Was «muteAds» in v0.31.0–0.31.3: renamed so that not yet updated copies of the app,
-                         // which sent it back switched off, can no longer touch it.
+                         // which sent it back switched off, can no longer touch it. Not synced since v0.31.5:
+                         // each device keeps its own choice.
   repositories: ['addons/repository.json'],
 };
 

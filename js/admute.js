@@ -1,0 +1,242 @@
+// «Silenzia la pubblicità»: on live TV some broadcasters mark their ad breaks in the HLS playlist
+// (SCTE-35 cues carried as EXT-X-DATERANGE SCTE35-OUT/IN, or EXT-X-CUE-OUT/IN tags). When the
+// option is on and the channel is one of those, the media playlist is read again every few
+// seconds (a few KB, straight from the broadcaster: never through the proxy) and the sound is
+// turned off while the picture on screen is inside a marked break. Channels without markers
+// (Rai, Mediaset, La7…) are left alone: no guessing, so no false alarms.
+
+/** Hosts whose live playlists were seen carrying ad markers (survey of 30/11/2026). */
+export const MARKER_HOSTS = [
+  /(^|\.)enhanced\.live$/,               // Warner Bros. Discovery: Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery…
+  /^hlslive-web-gcdn-skycdn-it\.akamaized\.net$/, // Sky: TV8, Cielo, Sky TG24
+];
+
+const MAX_OPEN = 5 * 60 * 1000;   // a break with no end in sight: give the sound back after 5 minutes at most
+const MAX_BREAK = 10 * 60 * 1000; // a declared duration longer than this is not an ad break
+const LEAD = 300;                 // mute a moment early: the cue is frame accurate, the clock is not
+
+/** The broadcaster's address inside a (possibly proxied) stream address. */
+function realUrl(url) {
+  try {
+    const u = new URL(url, location.href);
+    const inner = u.searchParams.get('url');
+    return inner && /^https?:/i.test(inner) ? new URL(inner) : u;
+  } catch { return null; }
+}
+
+export function hasMarkers(url) {
+  const u = realUrl(url);
+  return !!u && MARKER_HOSTS.some(re => re.test(u.hostname));
+}
+
+function attrs(s) {
+  const out = {};
+  for (const m of s.matchAll(/([A-Za-z0-9-]+)=("[^"]*"|[^,]*)/g)) out[m[1]] = m[2].replace(/^"|"$/g, '');
+  return out;
+}
+
+/** SCTE-35 segmentation type of a hex cue (0x30… = advertisement / placement opportunity). */
+export function segType(hex) {
+  if (!hex) return -1;
+  const h = hex.replace(/^0x/i, '').toUpperCase();
+  const i = h.indexOf('43554549'); // "CUEI" segmentation descriptor
+  if (i < 0) return -1;
+  // id(4) cancel(1) flags(1) [duration(5)] upid type(1) len(1) upid(len) type(1)
+  let p = i + 8 + 8 + 2;
+  if (p + 2 > h.length) return -1;
+  const cancel = parseInt(h.substr(p - 2, 2), 16) & 0x80;
+  if (cancel) return -1;
+  const flags = parseInt(h.substr(p, 2), 16); p += 2;
+  if (!(flags & 0x80)) return -1;       // per-component segmentation: not used for ad breaks
+  if (flags & 0x40) p += 10;            // segmentation duration
+  p += 2;                               // upid type
+  const len = parseInt(h.substr(p, 2), 16); p += 2 + len * 2;
+  const t = parseInt(h.substr(p, 2), 16);
+  return isNaN(t) ? -1 : t;
+}
+const AD_TYPES = new Set([0x22, 0x30, 0x32, 0x34, 0x36, 0x38, 0x3A, 0x3C, 0x3E, 0x44, 0x46]);
+
+/**
+ * Ad breaks marked in a media playlist, as wall-clock times (ms).
+ * @returns {{ breaks: {id, start, end}[], edge: number|null, target: number }}
+ */
+export function parsePlaylist(text) {
+  const breaks = [];
+  const byId = new Map();
+  let pdt = null, edge = null, target = 6, open = null, pendingDur = 0;
+  const add = (b) => { if (b.end != null && (b.end <= b.start || b.end - b.start > MAX_BREAK)) return; breaks.push(b); if (b.id) byId.set(b.id, b); };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXT-X-TARGETDURATION:')) target = parseFloat(line.slice(22)) || target;
+    else if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) { const t = Date.parse(line.slice(25)); if (!isNaN(t)) pdt = t; }
+    else if (line.startsWith('#EXTINF:')) { pendingDur = parseFloat(line.slice(8)) || 0; }
+    else if (line.startsWith('#EXT-X-DATERANGE:')) {
+      const a = attrs(line.slice(17));
+      const start = Date.parse(a['START-DATE']);
+      if (isNaN(start)) continue;
+      const dur = parseFloat(a.DURATION || a['PLANNED-DURATION']);
+      const endDate = Date.parse(a['END-DATE']);
+      const end = !isNaN(endDate) ? endDate : isFinite(dur) ? start + dur * 1000 : null;
+      if (a['SCTE35-OUT']) {
+        const t = segType(a['SCTE35-OUT']);
+        if (t !== -1 && !AD_TYPES.has(t)) continue;
+        const known = byId.get(a.ID);
+        if (known) { if (end != null) known.end = end; } else add({ id: a.ID, start, end });
+      } else if (a['SCTE35-IN'] && a.ID) {
+        const known = byId.get(a.ID);
+        const close = !isNaN(endDate) ? endDate : start;
+        if (known) known.end = close;
+      }
+    } else if (/^#EXT-X-CUE-OUT(:|$)/.test(line)) {
+      const v = line.slice(15);
+      const d = parseFloat((attrs(v).DURATION) || v);
+      open = { id: '', start: null, end: null, dur: isFinite(d) ? d * 1000 : null };
+    } else if (line.startsWith('#EXT-X-CUE-OUT-CONT:') && !open) {
+      const a = attrs(line.slice(20));
+      const el = parseFloat(a.ElapsedTime || a.ELAPSEDTIME), d = parseFloat(a.Duration || a.DURATION);
+      if (isFinite(el)) open = { id: '', start: null, back: el * 1000, end: null, dur: isFinite(d) ? d * 1000 : null };
+    } else if (/^#EXT-X-CUE-IN\b/.test(line)) {
+      if (open) open.closeNext = true;
+      else if (breaks.length && breaks[breaks.length - 1].id.startsWith('cue-')) breaks[breaks.length - 1].closeNext = true;
+    } else if (line[0] !== '#') {
+      // a segment: it starts at pdt and lasts pendingDur
+      if (pdt != null) {
+        const last = breaks[breaks.length - 1];
+        if (last && last.closeNext) { last.end = pdt; delete last.closeNext; }
+        if (open) {
+          if (open.closeNext) { /* CUE-OUT and CUE-IN with nothing between: ignore */ open = null; }
+          else {
+            const start = pdt - (open.back || 0);
+            const b = { id: 'cue-' + Math.round(start / 1000), start, end: open.dur ? start + open.dur : null };
+            add(b);
+            open = null;
+          }
+        }
+        pdt += pendingDur * 1000;
+        edge = pdt;
+      }
+      pendingDur = 0;
+    }
+  }
+  const last = breaks[breaks.length - 1];
+  if (last && last.closeNext) { last.end = edge; delete last.closeNext; }
+  return { breaks, edge, target };
+}
+
+/** First variant of a master playlist (the markers are in the media playlists). */
+function firstVariant(text, base) {
+  const lines = text.split(/\r?\n/);
+  const i = lines.findIndex(l => l.startsWith('#EXT-X-STREAM-INF'));
+  if (i < 0) return null;
+  const next = lines.slice(i + 1).find(l => l.trim() && !l.startsWith('#'));
+  return next ? new URL(next.trim(), base).href : null;
+}
+
+/**
+ * Watches one live stream.
+ * @param {object} o  { video, url, getHls: () => hls|null, onState: (inBreak, info) => void }
+ */
+export function watch(o) {
+  const v = o.video;
+  let stopped = false, mediaUrl = null, timer = 0, tick = 0, failures = 0;
+  const known = new Map(); // id → break
+  let lastEdge = null;
+  let mutedByUs = false, skipId = null, curId = null;
+
+  async function fetchText(u) {
+    const r = await fetch(u, { cache: 'no-store', credentials: 'omit' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return [r.url || u, await r.text()];
+  }
+  async function poll() {
+    if (stopped) return;
+    let wait = 6000;
+    try {
+      const h = o.getHls();
+      const lv = h && h.levels && h.levels[h.currentLevel >= 0 ? h.currentLevel : 0];
+      let u = (lv && (lv.url?.[0] || lv.uri || (typeof lv.url === 'string' ? lv.url : null))) || mediaUrl;
+      let text;
+      if (!u) {
+        const [final, t] = await fetchText(o.url);
+        const variant = firstVariant(t, final);
+        if (variant) { mediaUrl = variant; [, text] = await fetchText(variant); } else { mediaUrl = final; text = t; }
+      } else { [, text] = await fetchText(u); }
+      if (stopped) return;
+      const p = parsePlaylist(text);
+      for (const b of p.breaks) {
+        const old = known.get(b.id);
+        if (!old) known.set(b.id, b);
+        else if (b.end != null) old.end = b.end;
+      }
+      if (p.edge) lastEdge = { at: Date.now(), edge: p.edge };
+      // forget breaks long gone
+      const now = playing() ?? Date.now();
+      for (const [id, b] of known) if ((b.end ?? b.start + MAX_OPEN) < now - 15 * 60 * 1000) known.delete(id);
+      wait = Math.max(4000, Math.min(10000, p.target * 1000));
+      failures = 0;
+    } catch {
+      // blocked by the broadcaster (CORS) or offline: try a few times, then give up quietly
+      if (++failures >= 3) { stop(); return; }
+      wait = 15000;
+    }
+    timer = setTimeout(poll, wait);
+  }
+
+  /** Wall-clock time of the picture on screen (ms), or null. */
+  function playing() {
+    const h = o.getHls();
+    const d = h && h.playingDate;
+    if (d && !isNaN(d.getTime())) return d.getTime();
+    if (typeof v.getStartDate === 'function') {
+      const s = v.getStartDate().getTime();
+      if (s && !isNaN(s)) return s + v.currentTime * 1000;
+    }
+    const sk = v.seekable;
+    if (lastEdge && sk && sk.length) return lastEdge.edge - (sk.end(sk.length - 1) - v.currentTime) * 1000;
+    return null;
+  }
+
+  function check() {
+    if (stopped) return;
+    const t = playing();
+    let hit = null;
+    if (t != null && !v.paused) {
+      for (const b of known.values()) {
+        const end = b.end ?? Math.min(b.start + MAX_OPEN, lastEdge ? lastEdge.edge + 30000 : Infinity);
+        if (t >= b.start - LEAD && t < end) { hit = { ...b, end }; break; }
+      }
+    }
+    const id = hit ? hit.id : null;
+    if (id !== curId) {
+      curId = id;
+      if (id && id !== skipId && !v.muted) { mutedByUs = true; v.muted = true; }
+      if (!id && mutedByUs) { mutedByUs = false; v.muted = false; }
+      o.onState(!!id && id !== skipId && mutedByUs, hit ? { left: Math.max(0, Math.round((hit.end - t) / 1000)) } : null);
+    } else if (id && mutedByUs) {
+      o.onState(true, { left: Math.max(0, Math.round((hit.end - t) / 1000)) });
+    }
+  }
+  // the user turned the sound back on during a break: leave this break alone
+  const onVolume = () => { if (mutedByUs && !v.muted) { mutedByUs = false; skipId = curId; o.onState(false, { user: true }); } };
+  v.addEventListener('volumechange', onVolume);
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(timer); clearInterval(tick);
+    v.removeEventListener('volumechange', onVolume);
+    if (mutedByUs) { mutedByUs = false; v.muted = false; }
+    o.onState(false, null);
+  }
+  /** «Riattiva l'audio» on the notice: sound back for the rest of this break. */
+  function unmute() {
+    if (!curId) return;
+    skipId = curId;
+    if (mutedByUs) { mutedByUs = false; v.muted = false; }
+    o.onState(false, { user: true });
+  }
+  poll();
+  tick = setInterval(check, 500);
+  return { stop, unmute, playing, breaks: () => [...known.values()] };
+}

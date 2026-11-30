@@ -1305,6 +1305,7 @@ function renderSettings() {
   const token = h('input', { type: 'text', id: 'proxy-token', value: s.proxyToken, placeholder: 'facoltativo', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
   const resume = h('input', { type: 'checkbox', id: 'resume', checked: s.autoResume });
   const autoPip = h('input', { type: 'checkbox', id: 'autopip', checked: s.autoPip });
+  const muteAds = h('input', { type: 'checkbox', id: 'muteads', checked: s.muteAds });
   const starts = [['', 'Home'], ['#/live', 'TV in diretta'], ['#/guide', 'Guida TV'], ['#/video', 'Video'], ['#/music', 'Musica'], ['#/favourites', 'Preferiti'], ['last', 'L\'ultima pagina aperta']];
   if (s.startPage && !starts.some(([v]) => v === s.startPage)) starts.push([s.startPage, s.startLabel || 'Pagina scelta con 📌']);
   const startSel = h('select', { id: 'startpage' }, ...starts.map(([v, l]) => h('option', { value: v, selected: s.startPage === v }, l)));
@@ -1327,13 +1328,15 @@ function renderSettings() {
       h('div', { class: 'actions' }, h('button', { class: 'btn focusable', id: 'access-btn', onclick: () => go('access') }, '👥 Chi si collega')),
       h('div', { class: 'hint' }, 'Chi usa Salotto con il tuo Worker (tu o gli amici con il loro token), da dove, con quanti dispositivi e per quanto tempo. Lo vedi solo tu, con il token principale.')),
     h('div', { class: 'field check' }, resume, h('label', { for: 'resume' }, 'Riprendi i video dal punto in cui li hai lasciati')),
+    h('div', { class: 'field' }, h('div', { class: 'check-row' }, muteAds, h('label', { for: 'muteads' }, 'Silenzia la pubblicità nella TV in diretta')),
+      h('div', { class: 'hint' }, 'Solo sui canali che segnalano gli spot nello stream: Nove, DMAX, Real Time, Food Network, Giallo, HGTV e Discovery. Durante gli spot l\'audio si spegne e compare un avviso con «Riattiva l\'audio». Rai, Mediaset e La7 non li segnalano: lì l\'audio resta com\'è.')),
     /Android/i.test(navigator.userAgent) && !isTvApp ? h('div', { class: 'field check' }, autoPip, h('label', { for: 'autopip' }, 'Finestra mobile automatica: i video si aprono a schermo intero, così uscendo dall\'app continuano in una finestra mobile')) : null,
     h('div', { class: 'field' }, h('label', { for: 'startpage' }, 'Pagina iniziale'), startSel,
       h('div', { class: 'hint' }, 'Per partire da una pagina qualsiasi (per esempio un elenco di canali), aprila e tocca 📌 in alto.')),
     h('div', { class: 'field' }, h('label', { for: 'viewmode' }, 'Vista degli elenchi'), viewSel),
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary focusable', onclick: async () => {
-        store.setSettings({ proxyUrl: proxy.value.trim(), proxyToken: token.value.trim(), autoResume: resume.checked, autoPip: autoPip.checked, viewMode: viewSel.value, startPage: startSel.value,
+        store.setSettings({ proxyUrl: proxy.value.trim(), proxyToken: token.value.trim(), autoResume: resume.checked, autoPip: autoPip.checked, muteAds: muteAds.checked, viewMode: viewSel.value, startPage: startSel.value,
           startLabel: startSel.value === s.startPage ? s.startLabel : '' });
         listingCache.clear();
         const p = await addons.detectProxy();

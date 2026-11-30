@@ -810,7 +810,7 @@ export function detachInfo() {
 let adWatch = null;
 function startAdMute() {
   stopAdMute();
-  if (!getSettings().muteAds || !current || !current.item.live || current.audio || casting) return;
+  if (!getSettings().adMute || !current || !current.item.live || current.audio || casting) return;
   const url = current.stream.url;
   if (!admute.hasMarkers(url)) return;
   adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice });

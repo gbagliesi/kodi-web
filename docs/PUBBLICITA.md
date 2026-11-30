@@ -1,7 +1,7 @@
 # Silenzia la pubblicità (v0.31.0, Sky TG24 dalla v0.31.1)
 
-Opzione in **Impostazioni → Silenzia la pubblicità nella TV in diretta** (spenta di serie, si
-sincronizza con gli altri dispositivi del gruppo).
+Opzione in **Impostazioni → Silenzia la pubblicità nella TV in diretta** (spenta di serie). Dalla v0.31.5 vale solo per il dispositivo su cui la
+accendi: non passa più dalla sincronizzazione.
 
 ## Come funziona
 

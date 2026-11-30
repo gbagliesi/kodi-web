@@ -1295,7 +1295,7 @@ function syncField() {
     groupRow,
     h('div', { class: 'actions' }, h('button', { class: 'btn focusable', id: 'sync-now', onclick: () => sync.syncNow() }, '⟳ Sincronizza adesso')),
     state,
-    h('div', { class: 'hint' }, 'Preferiti, punti di ripresa, ordine degli elenchi, sincronia audio e sottotitoli, add-on con le loro impostazioni, pagina iniziale e alcune opzioni passano dal tuo Worker Cloudflare a tutti i dispositivi dello stesso gruppo. Anche la pagina iniziale è la stessa ovunque. Restano su ogni dispositivo: proxy e token, finestra mobile e telecomando. Usa un gruppo diverso (per esempio «bambini») per tenere separati preferiti e impostazioni di qualcuno.'));
+    h('div', { class: 'hint' }, 'Preferiti, punti di ripresa, ordine degli elenchi, sincronia audio e sottotitoli, add-on con le loro impostazioni, pagina iniziale e alcune opzioni passano dal tuo Worker Cloudflare a tutti i dispositivi dello stesso gruppo. Anche la pagina iniziale è la stessa ovunque. Restano su ogni dispositivo: proxy e token, finestra mobile, telecomando e «Silenzia la pubblicità». Usa un gruppo diverso (per esempio «bambini») per tenere separati preferiti e impostazioni di qualcuno.'));
 }
 
 function renderSettings() {
@@ -1332,7 +1332,7 @@ function renderSettings() {
       h('div', { class: 'hint' }, 'Chi usa Salotto con il tuo Worker (tu o gli amici con il loro token), da dove, con quanti dispositivi e per quanto tempo. Lo vedi solo tu, con il token principale.')),
     h('div', { class: 'field check' }, resume, h('label', { for: 'resume' }, 'Riprendi i video dal punto in cui li hai lasciati')),
     h('div', { class: 'field' }, h('div', { class: 'check-row' }, adMute, h('label', { for: 'muteads' }, 'Silenzia la pubblicità nella TV in diretta')),
-      h('div', { class: 'hint' }, 'Solo sui canali che segnalano gli spot nello stream: Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery e Sky TG24. Durante gli spot l\'audio si spegne e compare un avviso con «Riattiva l\'audio». Rai, Mediaset, La7, TV8 e Cielo non li segnalano: lì l\'audio resta com\'è.')),
+      h('div', { class: 'hint' }, 'Solo sui canali che segnalano gli spot nello stream: Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery e Sky TG24. Durante gli spot l\'audio si spegne e compare un avviso con «Riattiva l\'audio». Rai, Mediaset, La7, TV8 e Cielo non li segnalano: lì l\'audio resta com\'è. Vale solo per questo dispositivo.')),
     /Android/i.test(navigator.userAgent) && !isTvApp ? h('div', { class: 'field check' }, autoPip, h('label', { for: 'autopip' }, 'Finestra mobile automatica: i video si aprono a schermo intero, così uscendo dall\'app continuano in una finestra mobile')) : null,
     h('div', { class: 'field' }, h('label', { for: 'startpage' }, 'Pagina iniziale'), startSel,
       h('div', { class: 'hint' }, 'Per partire da una pagina qualsiasi (per esempio un elenco di canali), aprila e tocca 📌 in alto.')),
@@ -1555,7 +1555,7 @@ window.addEventListener('salotto:synced', (e) => {
   // Settings open: the options changed elsewhere show at once (text fields left alone, they may be in use)
   if (section === 'settings') {
     const st = store.getSettings();
-    for (const [id, key] of [['muteads', 'adMute'], ['resume', 'autoResume']]) { const box = $(id); if (box && ids.includes('settings/' + key)) box.checked = !!st[key]; }
+    for (const [id, key] of [['resume', 'autoResume']]) { const box = $(id); if (box && ids.includes('settings/' + key)) box.checked = !!st[key]; }
     return;
   }
   if (['', 'favourites'].includes(section)) { if (ids.some(id => /^(fav|addon|settings)\//.test(id))) route(); return; }

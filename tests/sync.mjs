@@ -242,6 +242,15 @@ async function ui() {
     await b.evaluate(() => window.salotto.store.setSettings({ muteAds: false }));
     await syncNow(b); await syncNow(a);
     assert.equal(await a.evaluate(() => window.salotto.store.getSettings().muteAds), false, 'turned off on B, off on A');
+    // the Settings page open on A follows a change made on B (the tick moves by itself)
+    await a.goto(BASE + '#/settings');
+    await a.waitForSelector('#muteads');
+    assert.equal(await a.isChecked('#muteads'), false);
+    await b.goto(BASE + '#/settings');
+    await b.check('#muteads'); // saved at once, no «Salva»
+    await syncNow(b);
+    await syncNow(a);
+    await waitFor(() => a.isChecked('#muteads'), 5000, 'tick on A');
     console.log('✓ an option at its default on a device does not undo it on the others');
 
     // ---- changes are sent on their own a few seconds later; idle visits are cheap

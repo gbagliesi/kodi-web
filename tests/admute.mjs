@@ -141,6 +141,13 @@ function playlist() {
 }
 const CH = 'https://streaming.aurora.enhanced.live/live/test/NOVE/stream'; // no .m3u8: the test video is a webm
 const OTHER = 'https://live02-seg.msf.cdn.mediaset.net/live/ch-c5/stream';
+const SKY = 'https://hlslive-web-gcdn-skycdn-it.akamaized.net/TACT/12221/web/stream';
+// Sky TG24 joined during a break: only CUE-SPAN lines, the end of the break is not known yet
+function skyPlaylist() {
+  const now = Date.now();
+  return '#EXTM3U\n#EXT-X-TARGETDURATION:10\n' + [2, 1, 0].map(i =>
+    `#EXT-X-CUE-SPAN:TIMEFROMSIGNAL=PT${60 - i * 10}.00S,ID=42\n#EXT-X-PROGRAM-DATE-TIME:${new Date(now - 30000 - i * 10000).toISOString()}\n#EXTINF:10,\ns${i}.ts`).join('\n') + '\n';
+}
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.js'), '--port', String(PORT), '--host', '127.0.0.1'], { stdio: 'ignore' });
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
@@ -148,11 +155,11 @@ const errors = [];
 try {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   await context.route(/^https:\/\/(raw\.githubusercontent\.com|iptv-org\.github\.io|de1\.api\.radio-browser\.info|archive\.org)\//, r => r.fulfill({ status: 404, body: '' }));
-  for (const u of [CH, OTHER]) {
+  for (const u of [CH, OTHER, SKY]) {
     await context.route(u, r => {
       if (r.request().resourceType() === 'media') return r.fulfill({ status: 200, contentType: 'video/webm', body: fs.readFileSync(A) });
       playlistHits++;
-      return r.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', headers: { 'access-control-allow-origin': '*' }, body: playlist() });
+      return r.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', headers: { 'access-control-allow-origin': '*' }, body: u === SKY ? skyPlaylist() : playlist() });
     });
   }
   const page = await context.newPage();
@@ -160,6 +167,8 @@ try {
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   await page.goto(BASE);
   await page.waitForSelector('.hero');
+  // like Safari (and hls.js): : the picture's wall-clock time comes from the stream (a minute behind "now")
+  await page.evaluate(() => { const v = document.getElementById('video'); v.getStartDate = () => new Date(Date.now() - 60000 - v.currentTime * 1000); });
   const play = (url, label) => page.evaluate(([u, l]) => import('/js/player.js').then(p => p.play({ label: l, type: 'video', live: true }, { url: u, mime: 'video/webm' })), [url, label]);
   const muted = () => page.evaluate(() => document.getElementById('video').muted);
   const playing = () => waitFor(() => page.evaluate(() => document.getElementById('video').currentTime > 0.3), 10000, 'playing');
@@ -205,6 +214,14 @@ try {
   await page.waitForTimeout(1500);
   assert.equal(await muted(), false);
   assert.ok(await page.isHidden('#pl-ad'));
+
+  // Sky TG24 mid-break: muted, but no countdown (the end is not known, it would jump about)
+  await page.evaluate(() => import('/js/player.js').then(p => p.close()));
+  await play(SKY, 'Sky TG24'); await playing();
+  await waitFor(() => page.isVisible('#pl-ad'), 8000, 'sky notice');
+  assert.equal(await muted(), true);
+  await page.waitForTimeout(1200);
+  assert.equal((await page.textContent('#pl-ad-text')).trim(), '\u{1F507} Pubblicità · audio silenziato', 'no countdown');
 
   // a break, then closing the player: the sound is given back
   await page.evaluate(() => import('/js/player.js').then(p => p.close()));

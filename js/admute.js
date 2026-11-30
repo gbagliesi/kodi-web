@@ -207,9 +207,13 @@ export function watch(o) {
       if (s && !isNaN(s)) return s + v.currentTime * 1000;
     }
     const sk = v.seekable;
-    if (lastEdge && sk && sk.length) return lastEdge.edge - (sk.end(sk.length - 1) - v.currentTime) * 1000;
+    if (lastEdge && sk && sk.length && sk.end(sk.length - 1) >= v.currentTime) return lastEdge.edge - (sk.end(sk.length - 1) - v.currentTime) * 1000;
     return null;
   }
+
+  // seconds to the end of the break; none while its end is only «the live edge for now»
+  // (Sky TG24 joined during a break: that end moves on at every read, a countdown would jump)
+  const leftOf = (b, t) => b.final ? Math.max(0, Math.round((b.end - t) / 1000)) : 0;
 
   function check() {
     if (stopped) return;
@@ -226,9 +230,9 @@ export function watch(o) {
       curId = id;
       if (id && id !== skipId && !v.muted) { mutedByUs = true; v.muted = true; }
       if (!id && mutedByUs) { mutedByUs = false; v.muted = false; }
-      o.onState(!!id && id !== skipId && mutedByUs, hit ? { left: Math.max(0, Math.round((hit.end - t) / 1000)) } : null);
+      o.onState(!!id && id !== skipId && mutedByUs, hit ? { left: leftOf(hit, t) } : null);
     } else if (id && mutedByUs) {
-      o.onState(true, { left: Math.max(0, Math.round((hit.end - t) / 1000)) });
+      o.onState(true, { left: leftOf(hit, t) });
     }
   }
   // the user turned the sound back on during a break: leave this break alone

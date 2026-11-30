@@ -1300,6 +1300,7 @@ function syncField() {
 
 function renderSettings() {
   setCrumbs(['Impostazioni']);
+  sync.syncNow(); // what the other devices changed shows up while this page is open
   const s = store.getSettings();
   const proxy = h('input', { type: 'url', id: 'proxy', value: s.proxyUrl, placeholder: 'indirizzo del tuo Worker (…workers.dev)', autocapitalize: 'off', spellcheck: 'false' });
   const token = h('input', { type: 'text', id: 'proxy-token', value: s.proxyToken, placeholder: 'facoltativo', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
@@ -1547,6 +1548,12 @@ window.addEventListener('salotto:synced', (e) => {
   const section = parts[0] || '';
   if (ids.some(id => id.startsWith('fav/'))) repaintStars();
   if (player.isOpen() || yt.isOpen() || !$('modal').hidden || view.querySelector('.reorder-bar')) return;
+  // Settings open: the options changed elsewhere show at once (text fields left alone, they may be in use)
+  if (section === 'settings') {
+    const st = store.getSettings();
+    for (const [id, key] of [['muteads', 'muteAds'], ['resume', 'autoResume']]) { const box = $(id); if (box && ids.includes('settings/' + key)) box.checked = !!st[key]; }
+    return;
+  }
   if (['', 'favourites'].includes(section)) { if (ids.some(id => /^(fav|addon|settings)\//.test(id))) route(); return; }
   // the add-on tiles (their order, added or removed add-ons) in the sections and the add-on list
   if (['video', 'music', 'live'].includes(section) || (section === 'addons' && parts.length === 1)) {

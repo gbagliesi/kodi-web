@@ -1332,7 +1332,7 @@ function renderSettings() {
       h('div', { class: 'hint' }, 'Chi usa Salotto con il tuo Worker (tu o gli amici con il loro token), da dove, con quanti dispositivi e per quanto tempo. Lo vedi solo tu, con il token principale.')),
     h('div', { class: 'field check' }, resume, h('label', { for: 'resume' }, 'Riprendi i video dal punto in cui li hai lasciati')),
     h('div', { class: 'field' }, h('div', { class: 'check-row' }, adMute, h('label', { for: 'muteads' }, 'Silenzia la pubblicità nella TV in diretta')),
-      h('div', { class: 'hint' }, 'Solo sui canali che segnalano gli spot nello stream: Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery e Sky TG24. Durante gli spot l\'audio si spegne e compare un avviso con «Riattiva l\'audio». Rai, Mediaset, La7, TV8 e Cielo non li segnalano: lì l\'audio resta com\'è.')),
+      h('div', { class: 'hint' }, 'Solo sui canali che segnalano gli spot nello stream (oggi Nove, DMAX, Real Time, Food Network, Giallo, HGTV, Discovery e Sky TG24). Durante gli spot l\'audio si spegne e compare un avviso con «Riattiva l\'audio». Su computer e Android Salotto si accorge da solo se un altro canale comincia a segnalarli, e lo passa agli altri dispositivi del gruppo.')),
     /Android/i.test(navigator.userAgent) && !isTvApp ? h('div', { class: 'field check' }, autoPip, h('label', { for: 'autopip' }, 'Finestra mobile automatica: i video si aprono a schermo intero, così uscendo dall\'app continuano in una finestra mobile')) : null,
     h('div', { class: 'field' }, h('label', { for: 'startpage' }, 'Pagina iniziale'), startSel,
       h('div', { class: 'hint' }, 'Per partire da una pagina qualsiasi (per esempio un elenco di canali), aprila e tocca 📌 in alto.')),

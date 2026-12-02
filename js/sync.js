@@ -15,7 +15,7 @@ import * as addons from './addons.js';
 
 const CONF = 'sync';            // { on, group } – this device only
 const STATE = 'sync-state';     // { rev, joined, snap: { id: "hash.t" }, pending: { id: v } }
-const MAPS = ['resume', 'avsync', 'subsync'];
+const MAPS = ['resume', 'avsync', 'subsync', 'adfound'];
 const SETTINGS_KEYS = ['autoResume', 'viewMode', 'repositories', 'startPage', 'startLabel', 'addonOrder'];
 const WATCHED = new Set(['favourites', 'sort', 'settings', 'subs', 'addons', 'remote', 'screens', 'admute', ...MAPS]);
 // options carrying the time they were chosen ({ on, at }): an older choice arriving from another

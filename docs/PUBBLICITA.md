@@ -1,4 +1,4 @@
-# Silenzia la pubblicità (v0.31.0, Sky TG24 dalla v0.31.1)
+# Silenzia la pubblicità (v0.31.0, Sky TG24 dalla v0.31.1, canali scoperti dalla v0.32.0)
 
 Opzione in **Impostazioni → Silenzia la pubblicità nella TV in diretta** (spenta di serie). Si sincronizza tra i dispositivi del gruppo insieme all'ora in cui l'hai
 toccata: vince sempre l'ultima scelta, anche se un dispositivo rimanda un valore vecchio (v0.31.6).
@@ -19,6 +19,19 @@ Sicurezze: un'interruzione senza fine dichiarata dura al massimo 5 minuti; una d
 oltre 10 minuti viene ignorata; se l'utente riattiva l'audio (pulsante o volume) quella
 interruzione non viene più toccata; chiudendo il player o cambiando canale l'audio torna sempre.
 
+## Canali scoperti da soli (v0.32.0)
+
+Su computer e Android il player (hls.js) scarica già la playlist ogni pochi secondi per andare
+avanti col video: Salotto legge i marcatori da quella stessa copia, **su qualsiasi canale in
+diretta**, senza nessuna richiesta in più. Se un canale fuori elenco (per esempio Rai 1) comincia a
+segnalare gli spot, al primo break Salotto lo silenzia, mostra «… segnala la pubblicità» e lo
+aggiunge alla lista `adfound` (chiave = hash dell'indirizzo), che viaggia con la sincronizzazione.
+
+iPad, iPhone e Safari usano il lettore nativo, che non lascia leggere la playlist: per loro
+contano l'elenco fisso e la lista dei canali scoperti, e solo su quei canali rileggono la playlist
+ogni 6–10 secondi come prima. Sui canali già noti anche hls.js usa la sua copia; la lettura
+diretta parte solo se dopo 20 secondi il player non ne ha passata nessuna.
+
 ## Indagine sui canali (30/11/2026, dal Mac di casa, IP italiano)
 
 | Emittente | Canali | Marcatori nella playlist |
@@ -30,7 +43,7 @@ interruzione non viene più toccata; chiudendo il player o cambiando canale l'au
 | La7 (AWS MediaTailor) | La7 | No (solo discontinuità, senza segnale di spot) |
 | Rai | Rai 1/2/3, Rai News 24… | No (e poca pubblicità) |
 
-L'elenco delle emittenti è `MARKER_HOSTS` in `js/admute.js`; il test è `tests/admute.mjs`.
+L'elenco fisso delle emittenti è `MARKER_HOSTS` in `js/admute.js` (i canali scoperti si aggiungono da soli); il test è `tests/admute.mjs`.
 
 ## Alternative valutate e scartate (per ora)
 

@@ -223,6 +223,32 @@ try {
   await page.waitForTimeout(1200);
   assert.equal((await page.textContent('#pl-ad-text')).trim(), '\u{1F507} Pubblicità · audio silenziato', 'no countdown');
 
+  // hls.js (computers, Android) hands over the playlists it loads anyway: a channel not in the list
+  // that marks a break is muted without reading anything, and remembered for the other devices
+  await page.evaluate(() => import('/js/player.js').then(p => p.close()));
+  breakOn = true;
+  await play(OTHER, 'Canale 5'); await playing();
+  const hits = playlistHits;
+  const fed = await page.evaluate(async ([pl, other]) => {
+    const admute = await import('/js/admute.js');
+    const v = document.getElementById('video');
+    let found = 0, on = false;
+    const w = admute.watch({ video: v, url: other, getHls: () => ({ playingDate: new Date(Date.now() - 60000) }), poll: false,
+      onState: (x) => { on = x; }, onFound: () => { found++; admute.remember(other, 'Canale 5'); } });
+    w.ingest(pl);
+    await new Promise(r => setTimeout(r, 1200));
+    const res = { muted: v.muted, on, found, known: admute.hasMarkers(other), list: Object.values(admute.found()).map(e => e.label) };
+    w.stop();
+    return { ...res, after: v.muted };
+  }, [playlist(), OTHER]);
+  assert.deepEqual(fed, { muted: true, on: true, found: 1, known: true, list: ['Canale 5'], after: false });
+  assert.equal(playlistHits, hits, 'nothing fetched: the playlist came from the player');
+  // from now on the native player (iPad, Safari) watches it too, reading the playlist itself
+  await page.evaluate(() => import('/js/player.js').then(p => p.close()));
+  await play(OTHER, 'Canale 5'); await playing();
+  await waitFor(() => page.isVisible('#pl-ad'), 8000, 'found channel watched');
+  assert.ok(playlistHits > hits, 'read by itself now');
+
   // a break, then closing the player: the sound is given back
   await page.evaluate(() => import('/js/player.js').then(p => p.close()));
   breakOn = true;

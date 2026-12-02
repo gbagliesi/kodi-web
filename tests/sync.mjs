@@ -269,6 +269,12 @@ async function ui() {
     await a.uncheck('#muteads');
     await syncNow(a); await syncNow(b);
     assert.equal(await b.evaluate(() => window.salotto.store.getAdMute()), false, 'off on A, off on B');
+    // a channel found marking its ads on one device is watched on the others too
+    const RAI = 'https://mediapolis.rai.it/relinker/relinkerServlet.htm?cont=2606803';
+    assert.equal(await b.evaluate((u) => import('/js/admute.js').then(m => m.hasMarkers(u)), RAI), false);
+    await a.evaluate((u) => import('/js/admute.js').then(m => m.remember(u, 'Rai 1')), RAI);
+    await syncNow(a); await syncNow(b);
+    assert.equal(await b.evaluate((u) => import('/js/admute.js').then(m => m.hasMarkers(u)), RAI), true, 'found channel reached B');
     console.log('✓ an option at its default on a device does not undo it on the others');
 
     // ---- changes are sent on their own a few seconds later; idle visits are cheap

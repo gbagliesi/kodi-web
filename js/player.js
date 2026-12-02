@@ -223,6 +223,7 @@ async function attach(stream) {
     }
     hls = new window.Hls({ enableWorker: true, lowLatencyMode: !!current?.item.live, ...subs.hlsConfig() });
     avsync.hookHls(hls, () => avMs / 1000);
+    hls.on(window.Hls.Events.LEVEL_LOADED, (_, d) => { if (adWatch) adWatch.ingest(d?.networkDetails?.responseText); });
     subs.hookHls(hls);
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (!data.fatal) return;
@@ -812,8 +813,12 @@ function startAdMute() {
   stopAdMute();
   if (!getAdMute() || !current || !current.item.live || current.audio || casting) return;
   const url = current.stream.url;
-  if (!admute.hasMarkers(url)) return;
-  adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice });
+  const known = admute.hasMarkers(url);
+  // hls.js hands over the playlists it loads anyway: any channel can be checked for free
+  if (!known && !hls) return;
+  const label = current.item.label || '';
+  adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice, poll: known && !hls, fallback: known,
+    onFound: known ? null : () => { if (admute.remember(url, label)) showMsg('«' + label + '» segnala la pubblicità: da ora la silenzio anche sugli altri dispositivi', 4000); } });
 }
 function stopAdMute() {
   if (adWatch) { const w = adWatch; adWatch = null; w.stop(); }

@@ -4,6 +4,12 @@
 // seconds (a few KB, straight from the broadcaster: never through the proxy) and the sound is
 // turned off while the picture on screen is inside a marked break. Channels without markers
 // (Rai, Mediaset, La7…) are left alone: no guessing, so no false alarms.
+//
+// With hls.js (computers, Android) the player already downloads the playlist every few seconds:
+// its text is handed over here (ingest), on every live channel, at no extra cost. A channel not in
+// the list that turns out to mark its breaks is remembered in «adfound», which travels with sync,
+// so iPad/iPhone/Safari (native HLS: the page can't see the playlist) start watching it too.
+import { load, save } from './storage.js';
 
 /** Streams (host + path) whose live playlists were seen carrying ad markers (survey of 30/11/2026). */
 export const MARKER_HOSTS = [
@@ -24,9 +30,25 @@ function realUrl(url) {
   } catch { return null; }
 }
 
+function key(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36) + s.length.toString(36);
+}
+
+/** Channels found marking their breaks on some device of the group: { key: { u, label, at } }. */
+export function found() { return load('adfound', {}) || {}; }
+export function remember(url, label = '') {
+  const m = found(), k = key(url);
+  if (m[k]) return false;
+  m[k] = { u: url, label: String(label).slice(0, 60), at: Date.now() };
+  return save('adfound', m);
+}
+
 export function hasMarkers(url) {
   const u = realUrl(url);
-  return !!u && MARKER_HOSTS.some(re => re.test(u.hostname + u.pathname));
+  if (u && MARKER_HOSTS.some(re => re.test(u.hostname + u.pathname))) return true;
+  return !!found()[key(url)];
 }
 
 function attrs(s) {
@@ -152,7 +174,7 @@ function firstVariant(text, base) {
  */
 export function watch(o) {
   const v = o.video;
-  let stopped = false, mediaUrl = null, timer = 0, tick = 0, failures = 0;
+  let stopped = false, mediaUrl = null, timer = 0, tick = 0, failures = 0, fed = false, told = false;
   const known = new Map(); // id → break
   let lastEdge = null;
   let mutedByUs = false, skipId = null, curId = null;
@@ -162,8 +184,30 @@ export function watch(o) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return [r.url || u, await r.text()];
   }
+  function absorb(text) {
+    const p = parsePlaylist(text);
+    for (const b of p.breaks) {
+      const old = known.get(b.id);
+      if (!old) known.set(b.id, b);
+      else if (b.final) { old.end = b.end; old.final = true; }
+      else if (!old.final && b.end != null) old.end = Math.max(old.end ?? 0, b.end);
+    }
+    if (p.edge) lastEdge = { at: Date.now(), edge: p.edge };
+    // forget breaks long gone
+    const now = playing() ?? Date.now();
+    for (const [id, b] of known) if ((b.end ?? b.start + MAX_OPEN) < now - 15 * 60 * 1000) known.delete(id);
+    if (p.breaks.length && !told) { told = true; o.onFound?.(); }
+    return p;
+  }
+  /** A playlist the player downloaded anyway (hls.js): no need to fetch it ourselves. */
+  function ingest(text) {
+    if (stopped || typeof text !== 'string' || !text.startsWith('#EXTM3U')) return;
+    fed = true;
+    clearTimeout(timer);
+    absorb(text);
+  }
   async function poll() {
-    if (stopped) return;
+    if (stopped || fed) return;
     let wait = 6000;
     try {
       const h = o.getHls();
@@ -175,18 +219,8 @@ export function watch(o) {
         const variant = firstVariant(t, final);
         if (variant) { mediaUrl = variant; [, text] = await fetchText(variant); } else { mediaUrl = final; text = t; }
       } else { [, text] = await fetchText(u); }
-      if (stopped) return;
-      const p = parsePlaylist(text);
-      for (const b of p.breaks) {
-        const old = known.get(b.id);
-        if (!old) known.set(b.id, b);
-        else if (b.final) { old.end = b.end; old.final = true; }
-        else if (!old.final && b.end != null) old.end = Math.max(old.end ?? 0, b.end);
-      }
-      if (p.edge) lastEdge = { at: Date.now(), edge: p.edge };
-      // forget breaks long gone
-      const now = playing() ?? Date.now();
-      for (const [id, b] of known) if ((b.end ?? b.start + MAX_OPEN) < now - 15 * 60 * 1000) known.delete(id);
+      if (stopped || fed) return;
+      const p = absorb(text);
       wait = Math.max(4000, Math.min(10000, p.target * 1000));
       failures = 0;
     } catch {
@@ -254,7 +288,10 @@ export function watch(o) {
     if (mutedByUs) { mutedByUs = false; v.muted = false; }
     o.onState(false, { user: true });
   }
-  poll();
+  // poll: read the playlist ourselves (native HLS); with hls.js the player hands it over, but if
+  // nothing arrives (another loader) a known channel falls back to reading it after a while
+  if (o.poll !== false) poll();
+  else if (o.fallback) timer = setTimeout(() => { if (!fed) poll(); }, 20000);
   tick = setInterval(check, 500);
-  return { stop, unmute, playing, breaks: () => [...known.values()] };
+  return { stop, unmute, ingest, playing, breaks: () => [...known.values()] };
 }

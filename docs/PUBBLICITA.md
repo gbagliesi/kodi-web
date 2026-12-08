@@ -32,6 +32,18 @@ contano l'elenco fisso e la lista dei canali scoperti, e solo su quei canali ril
 ogni 6–10 secondi come prima. Sui canali già noti anche hls.js usa la sua copia; la lettura
 diretta parte solo se dopo 20 secondi il player non ne ha passata nessuna.
 
+## Fire TV e Android WebView (v0.32.1)
+
+Il lettore HLS interno della Fire TV non dice a che ora è stata trasmessa l'immagine sullo schermo
+(niente `getStartDate`) e spesso non riporta una finestra della diretta usabile. Prima, in quei casi,
+l'audio non veniva mai spento. Ora l'orologio si stima così: all'avvio il lettore parte 3 segmenti
+(o `HOLD-BACK`) prima del bordo della playlist, e da lì l'immagine avanza con `currentTime`. Se il
+lettore interno non riesce a far partire un canale e la Fire TV passa a hls.js, il controllo della
+pubblicità riparte con il nuovo motore.
+
+Nelle informazioni del player (ⓘ, statistiche) la riga **Pubblicità** dice da dove arriva la lista,
+quale orologio si usa e quante interruzioni sono state viste.
+
 ## Indagine sui canali (30/11/2026, dal Mac di casa, IP italiano)
 
 | Emittente | Canali | Marcatori nella playlist |

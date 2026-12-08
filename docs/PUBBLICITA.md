@@ -41,10 +41,10 @@ l'audio non veniva mai spento. Ora l'orologio si stima così: all'avvio il letto
 lettore interno non riesce a far partire un canale e la Fire TV passa a hls.js, il controllo della
 pubblicità riparte con il nuovo motore.
 
-**v0.32.2:** sulla Fire Stick di Giuseppe compariva l'avviso ma il televisore continuava a suonare: il
-lettore interno della WebView ignora `video.muted`. Con l'opzione attiva, sulla Fire TV i canali che
-segnalano la pubblicità (elenco fisso e canali scoperti) si guardano con hls.js, dove il muto funziona e
-l'orologio è esatto. Gli altri canali restano sul lettore interno, più leggero.
+**v0.32.2–0.32.3:** sulla Fire Stick compariva l'avviso ma il televisore continuava a suonare: il
+lettore interno della WebView ignora `video.muted`. La v0.32.2 faceva passare quei canali a hls.js, ma
+sulla Stick dava `levelLoadTimeout` e audio a singhiozzo: tolta nella v0.32.3. Ora, col lettore interno
+della Fire TV, oltre al muto si porta a 0 anche il volume del video (e lo si rimette com'era alla fine).
 
 Nelle informazioni del player (ⓘ, statistiche) la riga **Pubblicità** dice da dove arriva la lista,
 quale orologio si usa e quante interruzioni sono state viste.

@@ -178,7 +178,10 @@ export function watch(o) {
   let stopped = false, mediaUrl = null, timer = 0, tick = 0, failures = 0, fed = false, told = false;
   const known = new Map(); // id → break
   let lastEdge = null, anchor = null, clock = '';
-  let mutedByUs = false, skipId = null, curId = null;
+  let mutedByUs = false, skipId = null, curId = null, savedVol = 1;
+  // o.volume: also take the volume to 0 (the Fire TV WebView's own HLS player ignores muted)
+  function hush() { mutedByUs = true; if (o.volume) { savedVol = v.volume || savedVol; v.volume = 0; } v.muted = true; }
+  function unhush() { if (!mutedByUs) return; mutedByUs = false; if (o.volume && v.volume === 0) v.volume = savedVol; v.muted = false; }
 
   async function fetchText(u) {
     const r = await fetch(u, { cache: 'no-store', credentials: 'omit' });
@@ -275,15 +278,18 @@ export function watch(o) {
     const id = hit ? hit.id : null;
     if (id !== curId) {
       curId = id;
-      if (id && id !== skipId && !v.muted) { mutedByUs = true; v.muted = true; }
-      if (!id && mutedByUs) { mutedByUs = false; v.muted = false; }
+      if (id && id !== skipId && !v.muted) hush();
+      if (!id && mutedByUs) unhush();
       o.onState(!!id && id !== skipId && mutedByUs, hit ? { left: leftOf(hit, t) } : null);
     } else if (id && mutedByUs) {
       o.onState(true, { left: leftOf(hit, t) });
     }
   }
   // the user turned the sound back on during a break: leave this break alone
-  const onVolume = () => { if (mutedByUs && !v.muted) { mutedByUs = false; skipId = curId; o.onState(false, { user: true }); } };
+  const onVolume = () => {
+    if (!mutedByUs || (v.muted && !(o.volume && v.volume > 0))) return;
+    unhush(); skipId = curId; o.onState(false, { user: true });
+  };
   v.addEventListener('volumechange', onVolume);
 
   function stop() {
@@ -291,14 +297,14 @@ export function watch(o) {
     stopped = true;
     clearTimeout(timer); clearInterval(tick);
     v.removeEventListener('volumechange', onVolume);
-    if (mutedByUs) { mutedByUs = false; v.muted = false; }
+    unhush();
     o.onState(false, null);
   }
   /** «Riattiva l'audio» on the notice: sound back for the rest of this break. */
   function unmute() {
     if (!curId) return;
     skipId = curId;
-    if (mutedByUs) { mutedByUs = false; v.muted = false; }
+    unhush();
     o.onState(false, { user: true });
   }
   // poll: read the playlist ourselves (native HLS); with hls.js the player hands it over, but if

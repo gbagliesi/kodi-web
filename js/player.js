@@ -174,11 +174,7 @@ const RELINKER = /^https:\/\/mediapolis(vod)?\.rai\.it\/relinker\//i;
 function nativeWanted() {
   const avShift = !!avMs && hasMse() && !avNative;
   const subsMse = subs.wantsMse() && hasMse() && !subsNative;
-  // Fire TV: the WebView's own HLS player shows the picture but ignores video.muted (seen on
-  // 08/12/2026: notice on screen, sound still on), so channels that mark their ads play in
-  // hls.js while «Silenzia la pubblicità» is on
-  const adMuteTv = TV_APP && getAdMute() && current && current.item.live && !current.audio && admute.hasMarkers(current.stream.url);
-  return !!el.video.canPlayType('application/vnd.apple.mpegurl') && !avShift && !subsMse && !adMuteTv && (APPLE || !hasMse() || (TV_APP && nativeStage < 2));
+  return !!el.video.canPlayType('application/vnd.apple.mpegurl') && !avShift && !subsMse && (APPLE || !hasMse() || (TV_APP && nativeStage < 2));
 }
 
 async function attach(stream) {
@@ -826,7 +822,7 @@ function startAdMute() {
   // hls.js hands over the playlists it loads anyway: any channel can be checked for free
   if (!known && !hls) return;
   const label = current.item.label || '';
-  adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice, poll: known && !hls, fallback: known,
+  adWatch = admute.watch({ video: el.video, url, getHls: () => hls, onState: showAdNotice, volume: TV_APP && !hls, poll: known && !hls, fallback: known,
     onFound: known ? null : () => { if (admute.remember(url, label)) showMsg('«' + label + '» segnala la pubblicità: da ora la silenzio anche sugli altri dispositivi', 4000); } });
 }
 function stopAdMute() {

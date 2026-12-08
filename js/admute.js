@@ -85,12 +85,13 @@ const AD_TYPES = new Set([0x22, 0x30, 0x32, 0x34, 0x36, 0x38, 0x3A, 0x3C, 0x3E, 
 export function parsePlaylist(text) {
   const breaks = [];
   const byId = new Map();
-  let pdt = null, edge = null, target = 6, open = null, pendingDur = 0;
+  let pdt = null, edge = null, target = 6, open = null, pendingDur = 0, holdBack = null;
   const add = (b) => { if (b.end != null && (b.end <= b.start || b.end - b.start > MAX_BREAK)) return; breaks.push(b); if (b.id) byId.set(b.id, b); };
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith('#EXT-X-TARGETDURATION:')) target = parseFloat(line.slice(22)) || target;
+    else if (line.startsWith('#EXT-X-SERVER-CONTROL:')) { const hb = parseFloat(attrs(line.slice(22))['HOLD-BACK']); if (hb > 0) holdBack = hb; }
     else if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) { const t = Date.parse(line.slice(25)); if (!isNaN(t)) pdt = t; }
     else if (line.startsWith('#EXTINF:')) { pendingDur = parseFloat(line.slice(8)) || 0; }
     else if (line.startsWith('#EXT-X-DATERANGE:')) {
@@ -156,7 +157,7 @@ export function parsePlaylist(text) {
     if (b.end == null && b.ongoing) b.end = edge;
     delete b.ongoing;
   }
-  return { breaks, edge, target };
+  return { breaks, edge, target, holdBack: holdBack ?? 3 * target };
 }
 
 /** First variant of a master playlist (the markers are in the media playlists). */
@@ -176,7 +177,7 @@ export function watch(o) {
   const v = o.video;
   let stopped = false, mediaUrl = null, timer = 0, tick = 0, failures = 0, fed = false, told = false;
   const known = new Map(); // id → break
-  let lastEdge = null;
+  let lastEdge = null, anchor = null, clock = '';
   let mutedByUs = false, skipId = null, curId = null;
 
   async function fetchText(u) {
@@ -192,7 +193,7 @@ export function watch(o) {
       else if (b.final) { old.end = b.end; old.final = true; }
       else if (!old.final && b.end != null) old.end = Math.max(old.end ?? 0, b.end);
     }
-    if (p.edge) lastEdge = { at: Date.now(), edge: p.edge };
+    if (p.edge) lastEdge = { at: Date.now(), edge: p.edge, target: p.target, holdBack: p.holdBack };
     // forget breaks long gone
     const now = playing() ?? Date.now();
     for (const [id, b] of known) if ((b.end ?? b.start + MAX_OPEN) < now - 15 * 60 * 1000) known.delete(id);
@@ -235,14 +236,26 @@ export function watch(o) {
   function playing() {
     const h = o.getHls();
     const d = h && h.playingDate;
-    if (d && !isNaN(d.getTime())) return d.getTime();
+    if (d && !isNaN(d.getTime())) { clock = 'hls.js'; return d.getTime(); }
     if (typeof v.getStartDate === 'function') {
       const s = v.getStartDate().getTime();
-      if (s && !isNaN(s)) return s + v.currentTime * 1000;
+      if (s && !isNaN(s)) { clock = 'start date'; return s + v.currentTime * 1000; }
     }
-    const sk = v.seekable;
-    if (lastEdge && sk && sk.length && sk.end(sk.length - 1) >= v.currentTime) return lastEdge.edge - (sk.end(sk.length - 1) - v.currentTime) * 1000;
-    return null;
+    if (!lastEdge) { clock = ''; return null; }
+    // native players without a start date (Android WebView, Fire TV): the live window, when the
+    // player reports a real one, tells how far behind the edge the picture is
+    const sk = v.seekable, ct = v.currentTime;
+    const end = sk && sk.length ? sk.end(sk.length - 1) : NaN, start = sk && sk.length ? sk.start(0) : NaN;
+    if (isFinite(end) && end - start >= 2 * lastEdge.target && end >= ct && end - ct < 600) {
+      clock = 'live window';
+      return lastEdge.edge + (Date.now() - lastEdge.at) - (end - ct) * 1000;
+    }
+    // no usable window (empty, [0,0], infinite): native players start HOLD-BACK (3 segments) from
+    // the edge; from there on the stream moves with currentTime
+    if (!(ct > 0) || v.readyState < 2) { clock = ''; return null; }
+    if (!anchor || ct < anchor.ct - 1) anchor = { ct, wall: lastEdge.edge + (Date.now() - lastEdge.at) - lastEdge.holdBack * 1000 };
+    clock = 'estimate';
+    return anchor.wall + (ct - anchor.ct) * 1000;
   }
 
   // seconds to the end of the break; none while its end is only «the live edge for now»
@@ -293,5 +306,7 @@ export function watch(o) {
   if (o.poll !== false) poll();
   else if (o.fallback) timer = setTimeout(() => { if (!fed) poll(); }, 20000);
   tick = setInterval(check, 500);
-  return { stop, unmute, ingest, playing, breaks: () => [...known.values()] };
+  /** For the player's info panel: how the clock is read and what was seen. */
+  const status = () => ({ clock, fed, polling: !fed && !stopped && !!timer, breaks: known.size, failures });
+  return { stop, unmute, ingest, playing, status, breaks: () => [...known.values()] };
 }

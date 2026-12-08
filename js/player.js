@@ -740,6 +740,11 @@ function statsRows() {
   rows.push(['Percorso', routeLabel || '—']);
   if (casting) { rows.push(['Riproduzione', 'sulla TV (' + cast.deviceName() + ')']); return rows; }
   rows.push(['Motore', hls ? 'hls.js' + (nativeErr ? ' (HLS nativo non riuscito, errore ' + nativeErr + ')' : '') : (looksHls(current?.stream.url || '', current?.stream.mime) ? 'HLS nativo del browser' : 'lettore del browser')]);
+  if (adWatch) {
+    const a = adWatch.status();
+    const clk = { 'hls.js': 'orologio di hls.js', 'start date': 'orologio dello stream', 'live window': 'finestra della diretta', estimate: 'stima dall\'avvio' }[a.clock] || 'orologio non disponibile';
+    rows.push(['Pubblicità', (a.fed ? 'lista del player' : a.polling ? 'lista riletta ogni pochi secondi' : a.failures ? 'lista non leggibile' : 'in attesa') + ' · ' + clk + ' · interruzioni viste: ' + a.breaks]);
+  } else if (getAdMute() && current?.item.live && !casting) rows.push(['Pubblicità', 'canale senza segnali noti']);
   { const st = subs.state(); if (st.active) rows.push(['Sottotitoli', st.active === 'gen' ? 'generati dal computer (Whisper)' : st.label]); }
   if (avMs) rows.push(['Sincronia audio', fmtAv(avMs) + (avsync.separateAudio(hls) ? '' : ' (non applicata)')]);
   rows.push(['Risoluzione', v.videoWidth ? v.videoWidth + '×' + v.videoHeight : (current?.audio ? 'solo audio' : '—')]);
@@ -1391,7 +1396,8 @@ v.addEventListener('error', () => {
     const viaProxy = nativeStage === 0 && getProxy() && !current.stream.proxy;
     nativeStage = viaProxy ? 1 : 2;
     const stream = viaProxy ? { ...current.stream, proxy: true, m3u8Name: true } : current.stream;
-    attach(stream).then(() => v.play().catch(() => {})).catch(e => showMsg(e.message));
+    // the new engine may let the ads be seen where the old one couldn't (hls.js reads every playlist)
+    attach(stream).then(() => { startAdMute(); return v.play().catch(() => {}); }).catch(e => showMsg(e.message));
     return;
   }
   // Many live URLs (redirectors, extension-less links) are HLS in disguise:
@@ -1401,7 +1407,8 @@ v.addEventListener('error', () => {
     showMsg('Provo come stream HLS…');
     const stream = { ...current.stream, mime: 'application/vnd.apple.mpegurl' };
     current.stream = stream;
-    attach(stream).then(() => v.play().catch(() => {})).catch(e => showMsg(e.message));
+    // the new engine may let the ads be seen where the old one couldn't (hls.js reads every playlist)
+    attach(stream).then(() => { startAdMute(); return v.play().catch(() => {}); }).catch(e => showMsg(e.message));
     return;
   }
   const reasons = { 1: 'interrotto', 2: 'errore di rete', 3: 'errore di decodifica', 4: 'formato non supportato o stream non raggiungibile' };

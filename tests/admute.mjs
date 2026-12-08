@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 globalThis.location = { href: 'https://example.org/' };
-const { parsePlaylist, segType, hasMarkers } = await import(path.join(ROOT, 'js/admute.js'));
+const { parsePlaylist, segType, hasMarkers, watch } = await import(path.join(ROOT, 'js/admute.js'));
 const iso = (t) => t == null ? null : new Date(t).toISOString();
 
 // ---- parser (playlists copied from Nove/HGTV on 30/11/2026, shortened)
@@ -110,6 +110,45 @@ assert.ok(!hasMarkers('https://live02-seg.msf.cdn.mediaset.net/live/ch-c5/c5-clr
 console.log('ok parser');
 
 // ---- in the browser
+
+// ---- native player with no start date and no usable live window (Android WebView, Fire TV):
+// the clock is estimated from the playlist edge minus 3 segments at the start, then currentTime
+{
+  const now = Date.now();
+  const segs = [];
+  // 6 s segments, edge = now; a break from now-20s to now+24s
+  let t = now - 60000;
+  const pl = ['#EXTM3U', '#EXT-X-TARGETDURATION:6',
+    `#EXT-X-DATERANGE:ID="b1",START-DATE="${new Date(now - 20000).toISOString()}",PLANNED-DURATION=44,SCTE35-OUT=0xFC30`,
+    `#EXT-X-PROGRAM-DATE-TIME:${new Date(t).toISOString()}`];
+  for (let i = 0; i < 10; i++) pl.push('#EXTINF:6,', `s${i}.ts`);
+  const listeners = {};
+  const sk = (a, b) => ({ length: a == null ? 0 : 1, start: () => a, end: () => b });
+  for (const [label, seekable] of [['empty', sk()], ['[0,0]', sk(0, 0)], ['infinite', sk(0, Infinity)]]) {
+    const v = { muted: false, paused: false, currentTime: 5, readyState: 4, seekable, addEventListener: (e, f) => { listeners[e] = f; }, removeEventListener() {} };
+    const states = [];
+    const w = watch({ video: v, url: 'https://x.example/live.m3u8', getHls: () => null, onState: (on) => states.push(on), poll: false });
+    w.ingest(pl.join('\n'));
+    const at = w.playing();
+    assert.ok(Math.abs(at - (now - 18000)) < 1500, label + ': estimated 3 segments behind the edge');
+    await new Promise(r => setTimeout(r, 650));
+    assert.equal(v.muted, true, label + ': muted during the break');
+    assert.equal(w.status().clock, 'estimate');
+    v.currentTime += 50; // 50 s later in the stream: past the break (ends at now+24s)
+    await new Promise(r => setTimeout(r, 650));
+    assert.equal(v.muted, false, label + ': sound back after the break');
+    w.stop();
+  }
+  // a real live window still wins
+  const v = { muted: false, paused: false, currentTime: 100, readyState: 4, seekable: sk(70, 130), addEventListener() {}, removeEventListener() {} };
+  const w = watch({ video: v, url: 'https://x.example/live.m3u8', getHls: () => null, onState() {}, poll: false });
+  w.ingest(pl.join('\n'));
+  assert.ok(Math.abs(w.playing() - (now - 30000)) < 1500);
+  assert.equal(w.status().clock, 'live window');
+  w.stop();
+  console.log('ok native clock without start date');
+}
+
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch { console.log('ffmpeg non installato: test del browser saltato'); process.exit(0); }

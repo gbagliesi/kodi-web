@@ -139,6 +139,18 @@ console.log('ok parser');
     assert.equal(v.muted, false, label + ': sound back after the break');
     w.stop();
   }
+  // Fire TV native player: the volume goes to 0 too, and comes back
+  {
+    const v = { muted: false, paused: false, volume: 0.7, currentTime: 5, readyState: 4, seekable: sk(), addEventListener() {}, removeEventListener() {} };
+    const w = watch({ video: v, url: 'https://x.example/live.m3u8', getHls: () => null, onState() {}, poll: false, volume: true });
+    w.ingest(pl.join('\n'));
+    await new Promise(r => setTimeout(r, 650));
+    assert.deepEqual([v.muted, v.volume], [true, 0], 'volume to 0 during the break');
+    v.currentTime += 50;
+    await new Promise(r => setTimeout(r, 650));
+    assert.deepEqual([v.muted, v.volume], [false, 0.7], 'volume back after the break');
+    w.stop();
+  }
   // a real live window still wins
   const v = { muted: false, paused: false, currentTime: 100, readyState: 4, seekable: sk(70, 130), addEventListener() {}, removeEventListener() {} };
   const w = watch({ video: v, url: 'https://x.example/live.m3u8', getHls: () => null, onState() {}, poll: false });

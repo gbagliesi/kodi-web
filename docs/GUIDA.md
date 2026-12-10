@@ -427,6 +427,14 @@ buffer da solo:
   riempio il buffer…»* e la riproduzione riprende da sola dopo qualche secondo.
   ⏸ durante l'attesa mette davvero in pausa, ▶ riparte subito.
 
+**Fire TV Stick (v0.33.1).** Il lettore interno della Stick non sceglie da solo
+la qualità e non dice quanto ha nel buffer. Salotto se ne accorge lo stesso,
+perché l'immagine resta ferma per 2 secondi. Allora legge le qualità offerte dal
+canale e passa a quella subito più bassa, per esempio da 1920×1080 a 1280×720 e
+poi a 640×360. Quando è già alla più bassa, aspetta qualche secondo prima di
+ripartire. Dopo 20 minuti senza blocchi, al canale successivo risale di un
+gradino. Nei dettagli del canale la riga **Qualità** dice quale sta usando.
+
 Quando la connessione torna buona per qualche minuto, il buffer torna piccolo.
 Il valore attuale si vede toccando il riquadro Diretto/Proxy, alla riga
 **Connessione**.

@@ -78,7 +78,8 @@ export function noteBandwidth(bps) {
 /** For the details panel: «lenta · buffer 90 s · 2 interruzioni negli ultimi 10 min». */
 export function describe() {
   const lv = level(), p = PROFILES[lv], n = recentStalls();
-  return p.name + ' · buffer fino a ' + p.maxBufferLength + ' s' + (p.hold ? ' · riparte con ' + p.hold + ' s' : '') +
+  const measured = st.bw && Date.now() - st.at < DAY;
+  return p.name + (measured ? '' : ' (stima del sistema)') + ' · buffer fino a ' + p.maxBufferLength + ' s' + (p.hold ? ' · riparte con ' + p.hold + ' s' : '') +
     (n ? ' · ' + n + (n === 1 ? ' interruzione' : ' interruzioni') + ' negli ultimi 10 min' : '');
 }
 
@@ -152,6 +153,63 @@ export function hookHls(h) {
   };
 }
 
+// ------------------------------------------------------------------ players that don't choose the quality
+// The Fire TV WebView's own HLS player stays on 1080p even when the link can't carry it, and tells
+// nothing about bandwidth or buffer. For it the app reads the master playlist and hands the player
+// one quality (variant) only: after a stall it gets the next lower one, and after 20 minutes
+// without trouble the next channel gets one step back up.
+const CAP_KEY = 'salotto-netbuf-cap';
+const RAISE_AFTER = 20 * 60e3;
+let cap = (() => { try { const c = JSON.parse(localStorage.getItem(CAP_KEY) || '{}'); return { bw: +c.bw || 0, at: +c.at || 0 }; } catch { return { bw: 0, at: 0 }; } })();
+const saveCap = () => { try { localStorage.setItem(CAP_KEY, JSON.stringify(cap)); } catch { /* ignore */ } };
+export const qualityCap = () => cap.bw;
+
+/** Pure: the variants of a master playlist, best first ([] for a media playlist). */
+export function parseVariants(text, base) {
+  const lines = String(text || '').split(/\r?\n/), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i].trim());
+    if (!m) continue;
+    const bw = +(/(?:^|,)BANDWIDTH=(\d+)/.exec(m[1])?.[1] || 0);
+    const res = /RESOLUTION=(\d+)x(\d+)/.exec(m[1]);
+    let j = i + 1;
+    while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith('#'))) j++;
+    if (j >= lines.length || !bw) continue;
+    let url;
+    try { url = new URL(lines[j].trim(), base).href; } catch { continue; }
+    out.push({ url, bw, width: res ? +res[1] : 0, height: res ? +res[2] : 0 });
+  }
+  // same bandwidth twice (backup servers): keep the first
+  const seen = new Set();
+  return out.filter(v => !seen.has(v.bw) && seen.add(v.bw)).sort((a, b) => b.bw - a.bw);
+}
+
+/** Pure: the best variant not above maxBw (the lowest when none fits; the best when maxBw is 0). */
+export function chooseVariant(variants, maxBw) {
+  if (!variants.length) return null;
+  if (!maxBw) return variants[0];
+  return variants.find(v => v.bw <= maxBw) || variants[variants.length - 1];
+}
+
+/** At a channel's start: one step back up after a calm spell. */
+export function startCap(variants) {
+  if (!cap.bw || !variants.length || Date.now() - cap.at < RAISE_AFTER || recentStalls()) return;
+  const up = [...variants].reverse().find(v => v.bw > cap.bw);
+  cap = up && up !== variants[0] ? { bw: up.bw, at: Date.now() } : { bw: 0, at: 0 };
+  saveCap();
+}
+
+/** After a stall on the variant playing: the next lower one, or null when it is already the lowest. */
+export function lowerCap(variants, current) {
+  const lower = variants.find(v => v.bw < (current?.bw || Infinity));
+  if (!lower) return null;
+  cap = { bw: lower.bw, at: Date.now() };
+  saveCap();
+  return lower;
+}
+
+export const variantLabel = (v) => v ? (v.height ? v.width + '×' + v.height : Math.round(v.bw / 1e3) + ' kbit/s') : '';
+
 // ------------------------------------------------------------------ every player: refill after a stall
 const holds = new WeakMap();
 /** True while the playback is paused by us to refill the buffer (not by the viewer). */
@@ -175,7 +233,7 @@ function ahead(v) {
  * slow link, lets the buffer fill before playing again. onMsg(text) shows a message ('' clears).
  * hlsActive() tells whether hls.js is playing it (then hls.js counts the stalls itself).
  */
-export function guard(v, { onMsg = () => {}, hlsActive = () => false } = {}) {
+export function guard(v, { onMsg = () => {}, hlsActive = () => false, onStall = () => {} } = {}) {
   if (holds.has(v)) return holds.get(v);
   const g = { active: false, started: false, timer: 0, waitTimer: 0 };
   holds.set(v, g);
@@ -200,7 +258,9 @@ export function guard(v, { onMsg = () => {}, hlsActive = () => false } = {}) {
     g.active = true;
     nativePause();
     const tick = () => {
-      const a = ahead(v);
+      // some players (Fire TV) never say what they have buffered: then just wait the seconds
+      const known = (v.buffered?.length || 0) > 0;
+      const a = known ? ahead(v) : (Date.now() - t0) / 1000;
       // live streams can't buffer past the broadcast edge: give up waiting when nothing comes in
       if (a >= target || Date.now() - t0 > limit) { stop(true); return; }
       onMsg('Connessione lenta: riempio il buffer… ' + Math.floor(a) + ' / ' + target + ' s');
@@ -212,15 +272,28 @@ export function guard(v, { onMsg = () => {}, hlsActive = () => false } = {}) {
   for (const ev of ['emptied', 'loadstart']) v.addEventListener(ev, () => { g.started = false; clearTimeout(g.waitTimer); stop(false, true); });
   // the viewer pressed play (or pause) while we were waiting: they decide
   v.addEventListener('play', () => { if (g.active) { g.active = false; clearInterval(g.timer); onMsg(''); } });
+  const stalled = () => {
+    if (g.active || v.paused || v.seeking || !g.started) return;
+    g.frozenSeen = true;
+    if (!hlsActive()) noteStall();
+    if (onStall() === true) return; // the player handles it (e.g. a lower quality)
+    begin();
+  };
   v.addEventListener('waiting', () => {
     if (!g.started || v.seeking || g.active) return;
     clearTimeout(g.waitTimer);
     // a real stall, not a blink: still waiting after a moment
-    g.waitTimer = setTimeout(() => {
-      if (v.readyState >= 3 || v.paused || v.seeking) return;
-      if (!hlsActive()) noteStall();
-      begin();
-    }, 700);
+    g.waitTimer = setTimeout(() => { if (v.readyState < 3) stalled(); }, 700);
   });
+  // some players (the Fire TV WebView) freeze without a 'waiting' or with readyState unchanged:
+  // the picture not moving for 2 s while playing is a stall too (once per freeze)
+  let lastT = -1, sameFor = 0;
+  g.frozenSeen = false;
+  setInterval(() => {
+    if (v.paused || v.seeking || g.active || !g.started || v.ended) { lastT = -1; sameFor = 0; return; }
+    if (v.currentTime !== lastT) { lastT = v.currentTime; sameFor = 0; g.frozenSeen = false; return; }
+    sameFor += 500;
+    if (sameFor >= 2000 && !g.frozenSeen) { clearTimeout(g.waitTimer); stalled(); }
+  }, 500);
   return g;
 }

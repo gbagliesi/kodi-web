@@ -62,6 +62,8 @@ JavaScript.
   TV, file di RaiPlay); su Mac e PC con WebGPU anche generati in italiano dal
   computer con Whisper, senza mandare l'audio da nessuna parte
 - **Sincronia audio** (A/V) regolabile e salvata per ogni canale
+- **Buffer che seguono la connessione**: su una rete lenta più scorta, dirette un
+  po' più indietro e ripartenza solo con qualche secondo di buffer (v0.33.0)
 - Trasmissione a TV e altoparlanti: Google Cast da Chrome, AirPlay da Safari,
   iPad e iPhone
 - **Preferiti** da qualsiasi elenco: ☆ accanto a ogni riga e su ogni tessera,

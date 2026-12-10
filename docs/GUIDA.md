@@ -410,6 +410,27 @@ Se la voce non va a tempo con le labbra, premi **A/V**: **Voce prima** e
 **Voce dopo** spostano l'audio di 50 ms, **Azzera** torna a zero. Il valore
 resta salvato per quel canale.
 
+### Connessione lenta
+
+Dalla v0.33.0 ogni dispositivo misura la propria connessione (la banda vista
+durante la riproduzione e le interruzioni degli ultimi 10 minuti) e adatta il
+buffer da solo:
+
+- **Connessione veloce**: tutto come prima, dirette vicine al tempo reale.
+- **Connessione lenta o con interruzioni**: il lettore tiene più secondi di
+  scorta (fino a 3 minuti), nelle dirette resta qualche secondo più indietro
+  rispetto alla trasmissione (è lo spazio che serve per accumulare il buffer),
+  sceglie una qualità più prudente e aspetta di più prima di dare un pezzo per
+  perso.
+- **Dopo un'interruzione** il video o la radio non ripartono con un filo di
+  dati, che li faceva fermare di nuovo poco dopo: compare *«Connessione lenta:
+  riempio il buffer…»* e la riproduzione riprende da sola dopo qualche secondo.
+  ⏸ durante l'attesa mette davvero in pausa, ▶ riparte subito.
+
+Quando la connessione torna buona per qualche minuto, il buffer torna piccolo.
+Il valore attuale si vede toccando il riquadro Diretto/Proxy, alla riga
+**Connessione**.
+
 ### Tasti della tastiera
 
 | Tasto | |

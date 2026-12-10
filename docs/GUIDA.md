@@ -429,11 +429,19 @@ buffer da solo:
 
 **Fire TV Stick (v0.33.1).** Il lettore interno della Stick non sceglie da solo
 la qualità e non dice quanto ha nel buffer. Salotto se ne accorge lo stesso,
-perché l'immagine resta ferma per 2 secondi. Allora legge le qualità offerte dal
-canale e passa a quella subito più bassa, per esempio da 1920×1080 a 1280×720 e
-poi a 640×360. Quando è già alla più bassa, aspetta qualche secondo prima di
-ripartire. Dopo 20 minuti senza blocchi, al canale successivo risale di un
-gradino. Nei dettagli del canale la riga **Qualità** dice quale sta usando.
+perché l'immagine resta ferma per 3 secondi (non nei primi secondi dopo l'avvio).
+Allora legge le qualità offerte dal canale e passa a quella subito più bassa, per
+esempio da 1920×1080 a 1280×720, al massimo un gradino ogni mezzo minuto. Per
+farlo passa dal proxy solo la playlist principale, senza le qualità più alte: il
+video continua ad arrivare diretto e la traccia audio separata resta (nella
+v0.33.1 si perdeva l'audio). Senza proxy, sui canali con l'audio separato la
+qualità non viene toccata. Dopo 20
+minuti senza blocchi, al canale successivo risale di un gradino. Sulla Stick non
+mette mai in pausa per riempire il buffer (v0.33.2: faceva perdere l'audio).
+A ogni blocco misura anche la banda vera scaricando un pezzo del canale: la riga
+**Connessione** dice «banda misurata …». Se la banda basta per la qualità migliore,
+il blocco non dipende dalla connessione e la qualità non viene abbassata. Nei
+dettagli del canale la riga **Qualità** dice quale sta usando.
 
 Quando la connessione torna buona per qualche minuto, il buffer torna piccolo.
 Il valore attuale si vede toccando il riquadro Diretto/Proxy, alla riga

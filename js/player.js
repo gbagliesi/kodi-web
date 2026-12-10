@@ -261,7 +261,20 @@ async function attach(stream) {
     hls.loadSource(url);
     hls.attachMedia(v);
   } else {
-    v.src = url;
+    // Fire TV's own HLS player stays on the top quality even when the link can't carry it:
+    // give it one quality from the master playlist, lowered after each stall (netbuf.js)
+    pinVariants = []; pinned = null;
+    let src = url;
+    if (TV_APP && native && looksHls(stream.url, stream.mime)) {
+      const vs = await masterVariants(url);
+      if (playing !== stream) return; // another channel meanwhile
+      if (vs.length > 1) {
+        pinVariants = vs;
+        netbuf.startCap(vs);
+        if (netbuf.qualityCap()) { pinned = netbuf.chooseVariant(vs, netbuf.qualityCap()); src = pinned.url; }
+      }
+    }
+    v.src = src;
     // Safari after generated subtitles: the sound of a stream from another site may be lost
     if (subs.audioBound() && new URL(url, location.href).origin !== location.origin) {
       v.addEventListener('playing', () => setTimeout(() => showMsg('Se non senti l\'audio, ricarica la pagina: i sottotitoli generati hanno «preso» l\'audio del lettore e questo canale non lo permette.', 8000), 300), { once: true });
@@ -269,6 +282,40 @@ async function attach(stream) {
   }
   for (const t of [...v.querySelectorAll('track')]) t.remove();
   if (stream.subtitles?.length) addSubtitleFiles(stream.subtitles, ++trackToken);
+}
+
+// The qualities of a master playlist ([] when it can't be read or has one only); short cache
+let pinVariants = [], pinned = null;
+const variantCache = new Map();
+async function masterVariants(url) {
+  const hit = variantCache.get(url);
+  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.list;
+  const get = async (u) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    try {
+      const r = await fetch(u, { signal: ctl.signal, cache: 'no-store' });
+      const text = r.ok ? await r.text() : '';
+      return text.startsWith('#EXTM3U') ? netbuf.parseVariants(text, r.url || u) : null;
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  let list = await get(url);
+  if (!list && getProxy() && !isProxied(url)) list = await get(proxify(url));
+  list = list || [];
+  variantCache.set(url, { list, at: Date.now() });
+  return list;
+}
+/** A stall on the Fire TV player: next lower quality, if there is one. True when switched. */
+function lowerQuality() {
+  if (hls || casting || !pinVariants.length || !current) return false;
+  const lower = netbuf.lowerCap(pinVariants, pinned || pinVariants[0]);
+  if (!lower) return false;
+  pinned = lower;
+  el.video.src = lower.url;
+  el.video.play().catch(() => {});
+  startAdMute();
+  showMsg('Connessione lenta: passo a ' + netbuf.variantLabel(lower), 4000);
+  return true;
 }
 
 // Subtitle files from the add-ons (WebVTT or SRT, e.g. RaiPlay's): read here and handed to the
@@ -762,12 +809,16 @@ function statsRows() {
     rows.push(['Qualità', (hls.currentLevel + 1) + ' di ' + hls.levels.length + (hls.autoLevelEnabled ? ' (automatica)' : '')]);
     if (hls.bandwidthEstimate) rows.push(['Banda stimata', kbps(hls.bandwidthEstimate)]);
   } else if (!current?.audio) {
-    rows.push(['Bitrate', hls ? '—' : 'non disponibile in questo browser']);
+    rows.push(['Bitrate', hls ? '—' : pinned ? kbps(pinned.bw) + ' (indicato dalla playlist)' : 'non disponibile in questo browser']);
+    if (!hls && pinVariants.length) {
+      const i = pinVariants.indexOf(pinned);
+      rows.push(['Qualità', pinned ? (i + 1) + ' di ' + pinVariants.length + ' · ' + netbuf.variantLabel(pinned) + ' (abbassata per la connessione)' : 'la migliore di ' + pinVariants.length + ' (' + netbuf.variantLabel(pinVariants[0]) + ')']);
+    }
   }
   const b = v.buffered;
   let ahead = 0;
   for (let i = 0; i < (b?.length || 0); i++) if (b.start(i) <= v.currentTime + 0.5 && b.end(i) > v.currentTime) ahead = b.end(i) - v.currentTime;
-  rows.push(['Buffer', ahead.toFixed(1) + ' s']);
+  rows.push(['Buffer', !hls && !(b?.length) && !v.paused ? 'non indicato da questo lettore' : ahead.toFixed(1) + ' s']);
   rows.push(['Connessione', netbuf.describe()]);
   const w = isLive() ? liveWindow() : null;
   if (isLive()) rows.push(['Finestra diretta', w ? Math.round(w.end - w.start) + ' s' : 'nessuna']);
@@ -1383,7 +1434,7 @@ const tvIdle = () => document.body.classList.contains('tv') && el.ui.classList.c
 v.addEventListener('playing', () => { showMsg(''); el.play.innerHTML = '&#10074;&#10074;'; if (!tvIdle()) wake(); });
 // slow connection: after a stall the playback waits for a few seconds of buffer (netbuf.js);
 // that pause is not the viewer's, so the controls, the remote and the group don't see it
-netbuf.guard(v, { onMsg: (t) => showMsg(t), hlsActive: () => !!hls });
+netbuf.guard(v, { onMsg: (t) => showMsg(t), hlsActive: () => !!hls, onStall: lowerQuality });
 v.addEventListener('pause', () => { if (netbuf.isHolding(v)) return; el.play.innerHTML = '&#9654;'; if (!tvIdle()) wake(); saveResume(true); });
 // short waits (a channel change, a quick reload of the playlist) don't flash «Buffering…»
 let waitTimer = 0;

@@ -8,6 +8,7 @@
 // Each window plays its own copy of the stream: one through the proxy counts like a viewer more.
 import * as player from './player.js';
 import { setResume } from './storage.js';
+import * as netbuf from './netbuf.js';
 
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
 const coarse = () => matchMedia('(pointer: coarse)').matches;
@@ -98,7 +99,8 @@ async function attach(w, info) {
   if (info.useHls) {
     try { await loadHls(); } catch (e) { showMsg(w, e.message); return; }
     if (window.Hls?.isSupported()) {
-      w.hls = new window.Hls({ enableWorker: true, lowLatencyMode: !!info.live });
+      w.hls = new window.Hls({ enableWorker: true, ...netbuf.hlsConfig(!!info.live) });
+      netbuf.hookHls(w.hls);
       w.hls.on(window.Hls.Events.ERROR, (_, d) => {
         if (!d.fatal) return;
         if (d.type === window.Hls.ErrorTypes.MEDIA_ERROR) { w.hls.recoverMediaError(); return; }
@@ -252,7 +254,8 @@ export function open(info, spot = null, withAudio = !info.muted) {
   w.audioBtn = btn('&#128266;', '', () => setAudio(w, w.video.muted), 'fw-sound');
   const playBtn = btn('&#10074;&#10074;', 'Pausa / riproduci', () => (video.paused ? video.play().catch(() => {}) : video.pause()), 'fw-play');
   video.addEventListener('play', () => { playBtn.innerHTML = '&#10074;&#10074;'; });
-  video.addEventListener('pause', () => { playBtn.innerHTML = '&#9654;'; saveResume(w); });
+  netbuf.guard(video, { onMsg: (t) => showMsg(w, t), hlsActive: () => !!w.hls });
+  video.addEventListener('pause', () => { if (netbuf.isHolding(video)) return; playBtn.innerHTML = '&#9654;'; saveResume(w); });
   video.addEventListener('playing', () => showMsg(w, ''));
   video.addEventListener('waiting', () => showMsg(w, '…'));
   if (info.proxied) { const b = document.createElement('span'); b.className = 'fw-proxy'; b.textContent = 'Proxy'; b.title = 'Questa finestra passa dal tuo proxy: conta nella quota'; bar.append(b); }

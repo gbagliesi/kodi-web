@@ -9,6 +9,7 @@ import * as avsync from './avsync.js';
 import * as subs from './subtitles.js';
 import * as zoom from './zoom.js';
 import * as admute from './admute.js';
+import * as netbuf from './netbuf.js';
 
 const UA = navigator.userAgent;
 const APPLE = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -221,7 +222,9 @@ async function attach(stream) {
       if (v.canPlayType('application/vnd.apple.mpegurl')) { v.src = url; return; }
       throw new Error('HLS non supportato da questo browser');
     }
-    hls = new window.Hls({ enableWorker: true, lowLatencyMode: !!current?.item.live, ...subs.hlsConfig() });
+    // buffers sized for this device's connection (netbuf.js), then followed while playing
+    hls = new window.Hls({ enableWorker: true, ...netbuf.hlsConfig(!!current?.item.live), ...subs.hlsConfig() });
+    netbuf.hookHls(hls);
     avsync.hookHls(hls, () => avMs / 1000);
     hls.on(window.Hls.Events.LEVEL_LOADED, (_, d) => { if (adWatch) adWatch.ingest(d?.networkDetails?.responseText); });
     subs.hookHls(hls);
@@ -376,7 +379,9 @@ export function togglePlay() {
     wake();
     return;
   }
-  if (v.paused) v.play().catch(err => showMsg('Tocca ▶ per avviare (' + err.message + ')', 3000));
+  // waiting for the buffer (slow connection) looks like playing: ⏸ really pauses
+  if (netbuf.cancel(v)) { /* stays paused */ }
+  else if (v.paused) v.play().catch(err => showMsg('Tocca ▶ per avviare (' + err.message + ')', 3000));
   else v.pause();
   wake();
 }
@@ -763,6 +768,7 @@ function statsRows() {
   let ahead = 0;
   for (let i = 0; i < (b?.length || 0); i++) if (b.start(i) <= v.currentTime + 0.5 && b.end(i) > v.currentTime) ahead = b.end(i) - v.currentTime;
   rows.push(['Buffer', ahead.toFixed(1) + ' s']);
+  rows.push(['Connessione', netbuf.describe()]);
   const w = isLive() ? liveWindow() : null;
   if (isLive()) rows.push(['Finestra diretta', w ? Math.round(w.end - w.start) + ' s' : 'nessuna']);
   const q = v.getVideoPlaybackQuality?.();
@@ -808,7 +814,7 @@ export function detachInfo() {
     item: current.item, stream: current.stream, favEntry: current.favEntry, key: current.key,
     channels: channels ? { list: channels.list, index: channels.index, numbers: channels.numbers } : null,
     audio: !!current.audio, url: buildUrl(playing), useHls: !!hls, proxied: isProxied(buildUrl(playing)),
-    time: isLive() ? 0 : v.currentTime, live: isLive(), muted: v.muted || yielded, paused: v.paused,
+    time: isLive() ? 0 : v.currentTime, live: isLive(), muted: v.muted || yielded, paused: v.paused && !netbuf.isHolding(v),
   };
 }
 // «Silenzia la pubblicità» (Impostazioni): channels whose playlists mark the ad breaks go quiet
@@ -1375,7 +1381,10 @@ el.dur.addEventListener('click', () => { if (isLive() && el.dur.classList.contai
 // On the TV app the controls only come back when asked (OK), not when a new channel starts
 const tvIdle = () => document.body.classList.contains('tv') && el.ui.classList.contains('idle');
 v.addEventListener('playing', () => { showMsg(''); el.play.innerHTML = '&#10074;&#10074;'; if (!tvIdle()) wake(); });
-v.addEventListener('pause', () => { el.play.innerHTML = '&#9654;'; if (!tvIdle()) wake(); saveResume(true); });
+// slow connection: after a stall the playback waits for a few seconds of buffer (netbuf.js);
+// that pause is not the viewer's, so the controls, the remote and the group don't see it
+netbuf.guard(v, { onMsg: (t) => showMsg(t), hlsActive: () => !!hls });
+v.addEventListener('pause', () => { if (netbuf.isHolding(v)) return; el.play.innerHTML = '&#9654;'; if (!tvIdle()) wake(); saveResume(true); });
 // short waits (a channel change, a quick reload of the playlist) don't flash «Buffering…»
 let waitTimer = 0;
 v.addEventListener('waiting', () => {
@@ -1383,7 +1392,7 @@ v.addEventListener('waiting', () => {
   waitTimer = setTimeout(() => { if (v.readyState < 3 && !v.paused) showMsg('Buffering…'); }, 1200);
 });
 for (const ev of ['playing', 'canplay', 'pause', 'emptied']) v.addEventListener(ev, () => clearTimeout(waitTimer));
-for (const ev of ['play', 'pause', 'playing', 'volumechange']) v.addEventListener(ev, () => changed());
+for (const ev of ['play', 'pause', 'playing', 'volumechange']) v.addEventListener(ev, () => { if (!netbuf.isHolding(v)) changed(); });
 v.addEventListener('volumechange', () => { el.vol.value = Math.round(v.volume * 100); });
 v.addEventListener('ended', () => { if (current) setResume(current.key, 0, 0); el.play.innerHTML = '&#9654;'; });
 v.addEventListener('error', () => {
@@ -1465,7 +1474,7 @@ v.addEventListener('webkitpresentationmodechanged', pipChanged);
 // window. Safari does this by itself (autopictureinpicture); Chrome allows it only in some cases.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { pipDismissed = false; clearTimeout(dismissTimer); setTimeout(resumeAfterPip, 200); setTimeout(resyncOrientation, 300); }
-  if (document.visibilityState === 'hidden' && isOpen() && !casting && !current?.audio && !v.paused && !inPip()) enterPip();
+  if (document.visibilityState === 'hidden' && isOpen() && !casting && !current?.audio && (!v.paused || netbuf.isHolding(v)) && !inPip()) enterPip();
 });
 el.fav.addEventListener('click', () => {
   if (!current?.favEntry) return;
@@ -1633,7 +1642,7 @@ export function remoteState() {
     open: true, label: shown.label, number: idx >= 0 && channels ? chNumber(shown, idx) : '', index: idx, listVersion: channels ? listVersion : 0,
     thumb: /^https:\/\//.test(shown.thumb || '') ? shown.thumb : '', live: !!live, audio: !!current.audio,
     guide: shown.live ? { id: shown.guide?.id || '', name: shown.guide?.name || '', key: shown.key || '' } : null,
-    paused: casting ? false : v.paused, casting, volume: Math.round(v.volume * 100), muted: v.muted, volFixed: VOLUME_FIXED || casting,
+    paused: casting ? false : v.paused && !netbuf.isHolding(v), casting, volume: Math.round(v.volume * 100), muted: v.muted, volFixed: VOLUME_FIXED || casting,
     pos: live ? (w ? Math.round(v.currentTime - w.end) : 0) : Math.round(v.currentTime || 0), dur: live ? 0 : Math.round(v.duration || 0),
     canSeek: !live || !!w, av: avMs, avBlocked: current.audio ? 'Solo per i video.' : avBlocked(), fs: !!fsElement(),
     subs: current.audio ? null : subs.state(),

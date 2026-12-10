@@ -77,7 +77,7 @@ try {
   // 1b) Fire TV player: qualities from the master playlist, lowered after stalls, raised after calm
   const q = await page.evaluate(async () => {
     const nb = await import('/js/netbuf.js');
-    localStorage.removeItem('salotto-netbuf-cap');
+    localStorage.removeItem('salotto-netbuf-cap2');
     const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,AVERAGE-BANDWIDTH=700000,RESOLUTION=640x360\nlow/index.m3u8\n' +
       '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"\nhttps://cdn.test/hd.m3u8?t=1\n' +
       '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n\nmid.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nbackup/mid.m3u8\n';
@@ -89,7 +89,7 @@ try {
     out.l3 = nb.lowerCap(vs, vs[2]);
     // calm for 20 minutes, no stalls: one step back up at the next channel
     localStorage.setItem('salotto-netbuf', JSON.stringify({ bw: 0, at: 0, stalls: [] }));
-    const c = JSON.parse(localStorage.getItem('salotto-netbuf-cap')); c.at -= 21 * 60e3; localStorage.setItem('salotto-netbuf-cap', JSON.stringify(c));
+    const c = JSON.parse(localStorage.getItem('salotto-netbuf-cap2')); c.at -= 21 * 60e3; localStorage.setItem('salotto-netbuf-cap2', JSON.stringify(c));
     return out;
   });
   assert.deepEqual(q.urls, ['https://cdn.test/hd.m3u8?t=1', 'https://media.test/live/mid.m3u8', 'https://media.test/live/low/index.m3u8']);
@@ -102,11 +102,29 @@ try {
     const nb = await import('/js/netbuf.js');
     const vs = nb.parseVariants('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nl.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000\nm.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5000000\nh.m3u8\n', 'https://x/');
     nb.startCap(vs); const a = nb.qualityCap();
-    const c = JSON.parse(localStorage.getItem('salotto-netbuf-cap')); c.at -= 21 * 60e3; localStorage.setItem('salotto-netbuf-cap', JSON.stringify(c));
+    const c = JSON.parse(localStorage.getItem('salotto-netbuf-cap2')); c.at -= 21 * 60e3; localStorage.setItem('salotto-netbuf-cap2', JSON.stringify(c));
     return [a, (await import('/js/netbuf.js?again')).qualityCap() >= 0];
   });
   assert.equal(up[0], 2500000, 'after a calm spell: one step back up');
   console.log('✓ Fire TV player: qualities read from the master playlist, one step down per stall, one up after 20 calm minutes');
+
+  // 1b') the proxy's capped master: the audio track stays, higher qualities go, addresses direct
+  const { capMaster } = await import(path.join(ROOT, 'cloudflare/worker.js'));
+  const m = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="it",DEFAULT=YES,URI="audio/it.m3u8"\n' +
+    '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=90000,URI="iframe.m3u8"\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aac"\nhd.m3u8\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=960x540,AUDIO="aac"\nsd.m3u8\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=720x408,AUDIO="aac"\nhttps://other.test/low.m3u8\n';
+  const capped = capMaster(m, 'https://media.test/live/master.m3u8', 1800000);
+  assert.match(capped, /URI="https:\/\/media\.test\/live\/audio\/it\.m3u8"/, 'separate audio kept, address absolute');
+  assert.ok(!/hd\.m3u8|1920x1080|I-FRAME/.test(capped), 'higher quality and trick-play gone');
+  assert.match(capped, /\nhttps:\/\/media\.test\/live\/sd\.m3u8\n/);
+  assert.match(capped, /https:\/\/other\.test\/low\.m3u8/);
+  assert.match(capMaster(m, 'https://media.test/live/master.m3u8', 1000), /low\.m3u8/, 'nothing fits: the lowest stays');
+  assert.equal(capMaster('#EXTM3U\n#EXTINF:4,\na.ts\n', 'https://x/', 1e6), null);
+  const viaServer = await (await fetch(BASE + 'proxy/live.m3u8?maxbw=1800000&url=' + encodeURIComponent(BASE + 'manifest.webmanifest'))).status;
+  assert.ok(viaServer < 500, 'local proxy accepts maxbw');
+  console.log('✓ capped master playlist: only the allowed qualities, separate audio kept, segments direct');
 
   // 1c) a player that freezes without saying so (Fire TV WebView: no 'waiting', no buffer info)
   const frozen = await page.evaluate(async () => {
@@ -121,21 +139,25 @@ try {
     const msgs = [];
     nb.guard(v, { onMsg: t => t && msgs.push(t), onStall: () => { stalls++; return lower; } });
     v.dispatchEvent(new Event('playing'));
-    const tick = setInterval(() => { v.currentTime += 0.25; }, 250);
-    await new Promise(r => setTimeout(r, 1500));
+    // frozen in the first seconds after the start: the player settling, not a stall
+    await new Promise(r => setTimeout(r, 4000));
+    const settling = stalls;
+    let tick = setInterval(() => { v.currentTime += 0.25; }, 250);
+    await new Promise(r => setTimeout(r, 5000));
     clearInterval(tick);                       // frozen
-    await new Promise(r => setTimeout(r, 3000));
+    await new Promise(r => setTimeout(r, 4000));
     const first = { stalls, paused: v.paused };
-    lower = false;                             // lowest quality already: wait for the buffer instead
+    lower = false;                             // lowest quality already
     v.currentTime += 1;
-    await new Promise(r => setTimeout(r, 3200));
-    return { first, stalls, holding: nb.isHolding(v), msg: msgs.at(-1) || '' };
+    await new Promise(r => setTimeout(r, 4000));
+    return { settling, first, stalls, holding: nb.isHolding(v), msgs: msgs.length };
   });
+  assert.equal(frozen.settling, 0, 'no stall counted while the player starts');
   assert.deepEqual(frozen.first, { stalls: 1, paused: false }, 'freeze seen once; the player lowered the quality');
   assert.equal(frozen.stalls, 2);
-  assert.equal(frozen.holding, true, 'no lower quality: waits, counting seconds when the buffer is unknown');
-  assert.match(frozen.msg, /riempio il buffer… \d+ \/ \d+ s/);
-  console.log('✓ a freeze without «waiting» counts as a stall: lower quality first, then a timed wait');
+  assert.equal(frozen.holding, false, 'buffer unknown (Fire TV): never paused, it lost the sound on the Stick');
+  assert.equal(frozen.msgs, 0);
+  console.log('✓ a freeze without «waiting» counts as a stall (not while starting): lower quality, no pause when the buffer is unknown');
 
   // 2) real hls.js on a link slower than the stream
   await page.evaluate(() => localStorage.setItem('salotto-netbuf', JSON.stringify({ bw: 20e6, at: Date.now(), stalls: [] })));

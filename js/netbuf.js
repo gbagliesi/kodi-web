@@ -79,7 +79,8 @@ export function noteBandwidth(bps) {
 export function describe() {
   const lv = level(), p = PROFILES[lv], n = recentStalls();
   const measured = st.bw && Date.now() - st.at < DAY;
-  return p.name + (measured ? '' : ' (stima del sistema)') + ' · buffer fino a ' + p.maxBufferLength + ' s' + (p.hold ? ' · riparte con ' + p.hold + ' s' : '') +
+  const mb = (st.bw / 1e6).toFixed(st.bw < 1e7 ? 1 : 0);
+  return p.name + (measured ? ' · banda misurata ' + mb + ' Mbit/s' : ' (stima del sistema)') + ' · buffer fino a ' + p.maxBufferLength + ' s' + (p.hold ? ' · riparte con ' + p.hold + ' s' : '') +
     (n ? ' · ' + n + (n === 1 ? ' interruzione' : ' interruzioni') + ' negli ultimi 10 min' : '');
 }
 
@@ -158,7 +159,7 @@ export function hookHls(h) {
 // nothing about bandwidth or buffer. For it the app reads the master playlist and hands the player
 // one quality (variant) only: after a stall it gets the next lower one, and after 20 minutes
 // without trouble the next channel gets one step back up.
-const CAP_KEY = 'salotto-netbuf-cap';
+const CAP_KEY = 'salotto-netbuf-cap2'; // v0.33.2: the limits set by 0.33.1 (sound lost, false stalls) are forgotten
 const RAISE_AFTER = 20 * 60e3;
 let cap = (() => { try { const c = JSON.parse(localStorage.getItem(CAP_KEY) || '{}'); return { bw: +c.bw || 0, at: +c.at || 0 }; } catch { return { bw: 0, at: 0 }; } })();
 const saveCap = () => { try { localStorage.setItem(CAP_KEY, JSON.stringify(cap)); } catch { /* ignore */ } };
@@ -208,10 +209,16 @@ export function lowerCap(variants, current) {
   return lower;
 }
 
+/** The quality limit off again (the link proved fast enough for the best one). */
+export function clearCap() { cap = { bw: 0, at: 0 }; saveCap(); }
+/** Bandwidth measured in the last 10 minutes (0 = none). */
+export const measuredBandwidth = () => (st.bw && Date.now() - st.at < 10 * 60e3 ? st.bw : 0);
+
 export const variantLabel = (v) => v ? (v.height ? v.width + '×' + v.height : Math.round(v.bw / 1e3) + ' kbit/s') : '';
 
 // ------------------------------------------------------------------ every player: refill after a stall
 const holds = new WeakMap();
+const START_GRACE = 8000, FREEZE_MS = 3000;
 /** True while the playback is paused by us to refill the buffer (not by the viewer). */
 export const isHolding = (v) => !!holds.get(v)?.active;
 /** The viewer asked for pause while we were waiting: stop waiting and stay paused. True if it was. */
@@ -254,6 +261,9 @@ export function guard(v, { onMsg = () => {}, hlsActive = () => false, onStall = 
   const begin = () => {
     const p = PROFILES[level()];
     if (!p.hold || g.active || v.paused || v.seeking || !g.started) return;
+    // a player that never says what it has buffered (Fire TV WebView): pausing it doesn't fill
+    // anything we can see, and on the Stick a pause/play of a live channel lost the sound
+    if (!(v.buffered?.length > 0)) return;
     const target = p.hold, t0 = Date.now(), limit = Math.max(8000, target * 2500);
     g.active = true;
     nativePause();
@@ -268,12 +278,14 @@ export function guard(v, { onMsg = () => {}, hlsActive = () => false, onStall = 
     g.timer = setInterval(tick, 400);
     tick();
   };
-  v.addEventListener('playing', () => { g.started = true; clearTimeout(g.waitTimer); });
+  v.addEventListener('playing', () => { if (!g.started) g.startedAt = Date.now(); g.started = true; clearTimeout(g.waitTimer); });
   for (const ev of ['emptied', 'loadstart']) v.addEventListener(ev, () => { g.started = false; clearTimeout(g.waitTimer); stop(false, true); });
   // the viewer pressed play (or pause) while we were waiting: they decide
   v.addEventListener('play', () => { if (g.active) { g.active = false; clearInterval(g.timer); onMsg(''); } });
   const stalled = () => {
     if (g.active || v.paused || v.seeking || !g.started) return;
+    // the first seconds after a start or a change of quality are the player settling, not a stall
+    if (Date.now() - (g.startedAt || 0) < START_GRACE) return;
     g.frozenSeen = true;
     if (!hlsActive()) noteStall();
     if (onStall() === true) return; // the player handles it (e.g. a lower quality)
@@ -286,14 +298,14 @@ export function guard(v, { onMsg = () => {}, hlsActive = () => false, onStall = 
     g.waitTimer = setTimeout(() => { if (v.readyState < 3) stalled(); }, 700);
   });
   // some players (the Fire TV WebView) freeze without a 'waiting' or with readyState unchanged:
-  // the picture not moving for 2 s while playing is a stall too (once per freeze)
+  // the picture not moving for 3 s while playing is a stall too (once per freeze)
   let lastT = -1, sameFor = 0;
   g.frozenSeen = false;
   setInterval(() => {
     if (v.paused || v.seeking || g.active || !g.started || v.ended) { lastT = -1; sameFor = 0; return; }
     if (v.currentTime !== lastT) { lastT = v.currentTime; sameFor = 0; g.frozenSeen = false; return; }
     sameFor += 500;
-    if (sameFor >= 2000 && !g.frozenSeen) { clearTimeout(g.waitTimer); stalled(); }
+    if (sameFor >= FREEZE_MS && !g.frozenSeen) { clearTimeout(g.waitTimer); stalled(); }
   }, 500);
   return g;
 }

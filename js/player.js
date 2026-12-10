@@ -263,7 +263,7 @@ async function attach(stream) {
   } else {
     // Fire TV's own HLS player stays on the top quality even when the link can't carry it:
     // give it one quality from the master playlist, lowered after each stall (netbuf.js)
-    pinVariants = []; pinned = null;
+    pinVariants = []; pinned = null; pinMaster = url;
     let src = url;
     if (TV_APP && native && looksHls(stream.url, stream.mime)) {
       const vs = await masterVariants(url);
@@ -271,7 +271,9 @@ async function attach(stream) {
       if (vs.length > 1) {
         pinVariants = vs;
         netbuf.startCap(vs);
-        if (netbuf.qualityCap()) { pinned = netbuf.chooseVariant(vs, netbuf.qualityCap()); src = pinned.url; }
+        const top = netbuf.qualityCap() ? netbuf.chooseVariant(vs, netbuf.qualityCap()) : null;
+        const capped = top && cappedSrc(url, top);
+        if (capped) { pinned = top; src = capped; }
       }
     }
     v.src = src;
@@ -285,8 +287,19 @@ async function attach(stream) {
 }
 
 // The qualities of a master playlist ([] when it can't be read or has one only); short cache
-let pinVariants = [], pinned = null;
+let pinVariants = [], pinned = null, pinMaster = '';
 const variantCache = new Map();
+/**
+ * The address that keeps the Fire TV player at or below one quality. Best: the master playlist
+ * through the proxy with only the qualities allowed (separate audio tracks kept, the video still
+ * comes direct). Without a proxy: the quality's own playlist, unless the sound is a separate
+ * track (it would be lost, as on Rai News 24 in v0.33.1). null = can't.
+ */
+function cappedSrc(master, variant) {
+  if (isProxied(master)) return master + '&maxbw=' + variant.bw;
+  if (getProxy()) return proxify(master).replace(/\/proxy\?/, '/proxy/live.m3u8?') + '&maxbw=' + variant.bw;
+  return pinVariants.altAudio ? null : variant.url;
+}
 async function masterVariants(url) {
   const hit = variantCache.get(url);
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit.list;
@@ -296,7 +309,10 @@ async function masterVariants(url) {
     try {
       const r = await fetch(u, { signal: ctl.signal, cache: 'no-store' });
       const text = r.ok ? await r.text() : '';
-      return text.startsWith('#EXTM3U') ? netbuf.parseVariants(text, r.url || u) : null;
+      if (!text.startsWith('#EXTM3U')) return null;
+      const list = netbuf.parseVariants(text, r.url || u);
+      list.altAudio = /#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI=/.test(text);
+      return list;
     } catch { return null; } finally { clearTimeout(timer); }
   };
   let list = await get(url);
@@ -305,13 +321,44 @@ async function masterVariants(url) {
   variantCache.set(url, { list, at: Date.now() });
   return list;
 }
+/**
+ * How fast the link really is, for players that don't say (Fire TV): the time to download one
+ * piece of the quality playing. At most every 2 minutes, after a stall.
+ */
+let speedAt = 0;
+async function measureSpeed(variant) {
+  if (!variant || Date.now() - speedAt < 120e3) return;
+  speedAt = Date.now();
+  try {
+    const r = await fetch(variant.url, { cache: 'no-store' });
+    const lines = (await r.text()).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    if (!lines.length) return;
+    const seg = new URL(lines[lines.length - 1], r.url || variant.url).href;
+    const t0 = performance.now();
+    const body = await (await fetch(seg, { cache: 'no-store' })).arrayBuffer();
+    const secs = (performance.now() - t0) / 1000;
+    if (body.byteLength > 50e3 && secs > 0) netbuf.noteBandwidth(body.byteLength * 8 / secs);
+  } catch { /* no CORS or offline: no measure */ }
+}
 /** A stall on the Fire TV player: next lower quality, if there is one. True when switched. */
+let lowerAt = 0;
 function lowerQuality() {
   if (hls || casting || !pinVariants.length || !current) return false;
-  const lower = netbuf.lowerCap(pinVariants, pinned || pinVariants[0]);
-  if (!lower) return false;
+  measureSpeed(pinned || pinVariants[0]);
+  // the link measured carries twice the best quality: the stalls are not the bandwidth's fault,
+  // a lower quality would only make the picture worse
+  const bw = netbuf.measuredBandwidth();
+  if (bw > 2 * pinVariants[0].bw) { if (netbuf.qualityCap()) netbuf.clearCap(); return false; }
+  // one change at a time: give the new quality half a minute before judging it
+  if (Date.now() - lowerAt < 30e3) return true;
+  lowerAt = Date.now();
+  const from = pinned || pinVariants[0];
+  const lower = pinVariants.find(x => x.bw < from.bw);
+  const src = lower && cappedSrc(pinMaster, lower);
+  if (!src) return false;
+  netbuf.lowerCap(pinVariants, from);
   pinned = lower;
-  el.video.src = lower.url;
+  el.video.src = src;
   el.video.play().catch(() => {});
   startAdMute();
   showMsg('Connessione lenta: passo a ' + netbuf.variantLabel(lower), 4000);

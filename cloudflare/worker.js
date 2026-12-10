@@ -7,6 +7,7 @@
  *   GET /proxy/live.m3u8?url=…             -> same, with a file name for players that need one;
  *                                             HLS playlists are rewritten so
  *                                             every segment also goes through here.
+ *   …&maxbw=N on a master playlist          -> only the qualities up to N bit/s, addresses left direct;
  *   GET /proxy?url=<enc>&resolve=1          -> {"url": where the redirects end, "status", "type"}:
  *                                             for redirectors without CORS (Rai relinker), so the
  *                                             browser can then fetch the real stream itself.
@@ -148,6 +149,36 @@ export function rewritePlaylist(body, baseUrl, headersParam, token) {
     if (t.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_, ref) => `URI="${proxyLink(abs(ref), headersParam, token)}"`);
     return proxyLink(abs(t), headersParam, token);
   }).join('\n');
+}
+
+// A master playlist without the qualities above maxBw (the lowest stays when none fits), every
+// address made absolute and left direct: only this small file goes through the proxy. For the
+// Fire TV's own HLS player, which otherwise climbs back to 1080p on a link that can't carry it;
+// unlike handing it one quality, the separate audio tracks (EXT-X-MEDIA) stay. null = no qualities.
+export function capMaster(body, baseUrl, maxBw) {
+  const abs = (ref) => { try { return new URL(ref, baseUrl).href; } catch { return ref; } };
+  const lines = String(body).split(/\r?\n/);
+  const vars = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i].trim());
+    if (!m) continue;
+    let j = i + 1;
+    while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith('#'))) j++;
+    vars.push({ i, j, bw: +(/(?:^|,)BANDWIDTH=(\d+)/.exec(m[1])?.[1] || 0) });
+  }
+  if (!vars.length) return null;
+  let keep = vars.filter(v => v.bw <= maxBw);
+  if (!keep.length) { const low = Math.min(...vars.map(v => v.bw)); keep = vars.filter(v => v.bw === low); }
+  const drop = new Set();
+  for (const v of vars) if (!keep.includes(v)) { drop.add(v.i); drop.add(v.j); }
+  return lines.map((line, k) => {
+    if (drop.has(k)) return null;
+    const t = line.trim();
+    if (!t) return line;
+    if (/^#EXT-X-I-FRAME-STREAM-INF/.test(t)) return null; // trick-play lists: not needed here
+    if (t.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_, ref) => `URI="${abs(ref)}"`);
+    return abs(t);
+  }).filter(l => l !== null).join('\n');
 }
 
 // ---------------------------------------------------------------- phone remote
@@ -503,7 +534,9 @@ async function handle(request, env) {
   }
   const isPlaylist = /mpegurl/i.test(type) || /\.m3u8(\?|$)/i.test(upstream.url);
   if (isPlaylist && upstream.ok && request.method === 'GET') {
-    const body = rewritePlaylist(await upstream.text(), upstream.url, headersParam, token);
+    const raw = await upstream.text();
+    const maxBw = +(u.searchParams.get('maxbw') || 0);
+    const body = (maxBw > 0 && capMaster(raw, upstream.url, maxBw)) || rewritePlaylist(raw, upstream.url, headersParam, token);
     return new Response(body, { status: 200, headers: { ...CORS, 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-cache' } });
   }
 
